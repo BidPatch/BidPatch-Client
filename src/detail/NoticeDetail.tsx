@@ -1,0 +1,1464 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import type { ChangeEvent, DragEvent, KeyboardEvent, ReactNode } from 'react'
+import {
+  ArrowRight,
+  ArrowUpRight,
+  CalendarDays,
+  Check,
+  CheckCheck,
+  CheckCircle2,
+  ChevronDown,
+  Circle,
+  CircleAlert,
+  Clock3,
+  FileCheck2,
+  FilePlus2,
+  FileSearch,
+  FileText,
+  FolderOpen,
+  History,
+  Info,
+  LoaderCircle,
+  Paperclip,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  UploadCloud,
+  X,
+} from 'lucide-react'
+import type { Change, DetailProps, Doc, Evidence, Status, Tab } from '../model'
+import { dateText, daysLeft } from '../data'
+import styles from './NoticeDetail.module.css'
+
+const statusInfo: Record<
+  Status,
+  { label: string; short: string; className: string; icon: typeof Check }
+> = {
+  MET: { label: '요건 충족', short: '충족', className: styles.met, icon: CheckCircle2 },
+  NEEDS_UPDATE: { label: '보완 필요', short: '보완 필요', className: styles.update, icon: CircleAlert },
+  MISSING: {
+    label: '검토 파일에서 확인되지 않음',
+    short: '확인되지 않음',
+    className: styles.missing,
+    icon: FileSearch,
+  },
+  CHECK: { label: '직접 확인 필요', short: '확인 필요', className: styles.check, icon: Info },
+}
+
+const tabs: { id: Tab; label: string; icon: typeof Check }[] = [
+  { id: 'checklist', label: '체크리스트', icon: FileCheck2 },
+  { id: 'changes', label: '정정 비교', icon: History },
+  { id: 'documents', label: '검토 서류', icon: FolderOpen },
+  { id: 'submission', label: '제출 표시', icon: CheckCheck },
+]
+
+function fileSize(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function StatusBadge({ status, full = false }: { status: Status; full?: boolean }) {
+  const info = statusInfo[status]
+  const Icon = info.icon
+  return (
+    <span className={`${styles.badge} ${info.className}`}>
+      <Icon size={14} aria-hidden="true" />
+      {full ? info.label : info.short}
+    </span>
+  )
+}
+
+function EmptyState({
+  icon: Icon = FileSearch,
+  title,
+  children,
+}: {
+  icon?: typeof Check
+  title: string
+  children: ReactNode
+}) {
+  return (
+    <div className={styles.empty}>
+      <span className={styles.emptyIcon}>
+        <Icon size={26} aria-hidden="true" />
+      </span>
+      <h3>{title}</h3>
+      <div>{children}</div>
+    </div>
+  )
+}
+
+function EvidenceCard({
+  evidence,
+  kind,
+  onOpen,
+}: {
+  evidence?: Evidence
+  kind: 'notice' | 'document' | 'before' | 'after'
+  onOpen: (evidence: Evidence) => void
+}) {
+  const labels = {
+    notice: '공고의 요구사항',
+    document: '내 서류에서 확인한 내용',
+    before: '변경 전',
+    after: '변경 후',
+  }
+  return (
+    <div
+      className={`${styles.evidence} ${kind === 'after' ? styles.afterEvidence : ''} ${kind === 'before' ? styles.beforeEvidence : ''}`}
+    >
+      <div className={styles.evidenceLabel}>
+        <span>
+          {kind === 'before' ? '−' : kind === 'after' ? '+' : <FileText size={14} aria-hidden="true" />}
+          {labels[kind]}
+        </span>
+        {evidence && <span>{evidence.location}</span>}
+      </div>
+      {evidence ? (
+        <>
+          <blockquote>{evidence.excerpt}</blockquote>
+          <button className={styles.evidenceFile} onClick={() => onOpen(evidence)}>
+            <Paperclip size={13} aria-hidden="true" />
+            <span>{evidence.file}</span>
+            <ArrowUpRight size={14} aria-hidden="true" />
+            <span className={styles.srOnly}>근거 발췌 자세히 보기</span>
+          </button>
+        </>
+      ) : (
+        <div className={styles.noEvidence}>
+          <FileSearch size={22} aria-hidden="true" />
+          <p>검토 파일에서 확인되지 않았어요.</p>
+          <span>관련 증빙을 추가하거나 서류 내용을 직접 확인해 주세요.</span>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function EvidenceDialog({ evidence, close }: { evidence: Evidence; close: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog
+      ref={dialogRef}
+      className={styles.dialog}
+      aria-labelledby={titleId}
+      onCancel={close}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) close()
+      }}
+    >
+      <div className={styles.dialogHead}>
+        <div>
+          <span className={styles.eyebrow}>검토에 사용된 근거</span>
+          <h2 id={titleId}>{evidence.file}</h2>
+        </div>
+        <button className={styles.iconButton} onClick={close} aria-label="근거 창 닫기">
+          <X size={20} />
+        </button>
+      </div>
+      <div className={styles.dialogBody}>
+        <span className={styles.badge}>
+          <FileText size={14} aria-hidden="true" />
+          {evidence.location}
+        </span>
+        <blockquote>{evidence.excerpt}</blockquote>
+        <p className={styles.muted}>
+          체크리스트에 연결된 발췌입니다. 최종 판단 전 해당 문서의 전체 내용도 함께 확인해 주세요.
+        </p>
+      </div>
+      <div className={styles.dialogFooter}>
+        <button className={styles.secondaryButton} onClick={close}>
+          확인했어요
+        </button>
+      </div>
+    </dialog>
+  )
+}
+
+function Checklist({
+  notice,
+  route,
+  go,
+  openEvidence,
+}: Pick<DetailProps, 'notice' | 'route' | 'go'> & { openEvidence: (evidence: Evidence) => void }) {
+  const [filter, setFilter] = useState<'all' | Status>('all')
+  const firstItem = notice.items.find((item) => item.status !== 'MET') ?? notice.items[0]
+  const [expandedId, setExpandedId] = useState<string | undefined>(route.itemId ?? firstItem?.id)
+  const selectedRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (route.itemId) selectedRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [route.itemId])
+  const visible = notice.items.filter((item) => filter === 'all' || item.status === filter)
+  const complete = notice.items.filter((item) => item.status === 'MET').length
+  const ready = notice.phase === 'READY'
+  const filterOptions: { id: 'all' | Status; label: string }[] = [
+    { id: 'all', label: '전체' },
+    { id: 'NEEDS_UPDATE', label: '보완 필요' },
+    { id: 'MISSING', label: '확인되지 않음' },
+    { id: 'CHECK', label: '직접 확인' },
+    { id: 'MET', label: '충족' },
+  ]
+  return (
+    <div className={styles.contentGrid}>
+      <section className={styles.card} aria-labelledby="checklist-heading">
+        <div className={styles.cardHeading}>
+          <div>
+            <h2 id="checklist-heading">
+              요건별 검토 결과 <span className={styles.headingCount}>{notice.items.length}</span>
+            </h2>
+            <p>
+              {ready
+                ? `공식 차수 ${notice.revision ?? '미확인'} · V${notice.version} 기준으로 서류를 대조했어요.`
+                : `V${notice.version} 기준 · 검토가 완료되면 최신 결과가 표시됩니다.`}
+            </p>
+          </div>
+          <span className={`${styles.badge} ${ready ? styles.met : styles.check}`}>
+            {ready ? (
+              <>
+                <Check size={13} />
+                검토 완료
+              </>
+            ) : notice.phase === 'FAILED' ? (
+              '결과 확인 필요'
+            ) : notice.items.length ? (
+              '이전 결과'
+            ) : (
+              '결과 준비 중'
+            )}
+          </span>
+        </div>
+        {notice.items.length > 0 ? (
+          <>
+            <div className={styles.filters} aria-label="검토 상태 필터">
+              {filterOptions.map((option) => (
+                <button
+                  key={option.id}
+                  className={`${styles.filter} ${filter === option.id ? styles.activeFilter : ''}`}
+                  aria-pressed={filter === option.id}
+                  onClick={() => setFilter(option.id)}
+                >
+                  {option.label}
+                  <span>
+                    {option.id === 'all'
+                      ? notice.items.length
+                      : notice.items.filter((item) => item.status === option.id).length}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div className={styles.checklist}>
+              {visible.length ? (
+                visible.map((item, index) => {
+                  const expanded = expandedId === item.id
+                  return (
+                    <article
+                      key={item.id}
+                      className={`${styles.item} ${expanded ? styles.expandedItem : ''}`}
+                    >
+                      <button
+                        ref={route.itemId === item.id ? selectedRef : undefined}
+                        className={styles.itemTrigger}
+                        id={`item-${item.id}`}
+                        aria-expanded={expanded}
+                        aria-controls={expanded ? `evidence-${item.id}` : undefined}
+                        onClick={() => {
+                          if (expanded) setExpandedId(undefined)
+                          else {
+                            setExpandedId(item.id)
+                            if (route.itemId !== item.id)
+                              go({ page: 'detail', id: notice.id, tab: 'checklist', itemId: item.id })
+                          }
+                        }}
+                      >
+                        <span className={`${styles.itemMarker} ${statusInfo[item.status].className}`}>
+                          {item.status === 'MET' ? (
+                            <Check size={16} aria-hidden="true" />
+                          ) : (
+                            <span>
+                              {String(notice.items.indexOf(item) + 1 || index + 1).padStart(2, '0')}
+                            </span>
+                          )}
+                        </span>
+                        <span className={styles.itemTitle}>
+                          <strong>{item.title}</strong>
+                          <span>{item.reason}</span>
+                        </span>
+                        <span className={styles.itemBadge}>
+                          <StatusBadge status={item.status} />
+                        </span>
+                        <ChevronDown
+                          size={17}
+                          className={expanded ? styles.chevronOpen : styles.chevron}
+                          aria-hidden="true"
+                        />
+                      </button>
+                      {expanded && (
+                        <div className={styles.itemDetail} id={`evidence-${item.id}`}>
+                          <div className={styles.mobileStatus}>
+                            <StatusBadge status={item.status} full />
+                          </div>
+                          <div className={styles.evidencePair}>
+                            <EvidenceCard
+                              evidence={item.noticeEvidence}
+                              kind="notice"
+                              onOpen={openEvidence}
+                            />
+                            <EvidenceCard
+                              evidence={item.documentEvidence}
+                              kind="document"
+                              onOpen={openEvidence}
+                            />
+                          </div>
+                          <div className={styles.nextAction}>
+                            <span className={styles.nextActionIcon}>
+                              {item.status === 'MET' ? (
+                                <ShieldCheck size={19} />
+                              ) : (
+                                <ArrowUpRight size={19} />
+                              )}
+                            </span>
+                            <div>
+                              <span>{item.status === 'MET' ? '확인한 내용' : '다음으로 할 일'}</span>
+                              <p>{item.nextAction}</p>
+                            </div>
+                            {item.status !== 'MET' && (
+                              <button
+                                className={styles.primaryButton}
+                                onClick={() =>
+                                  go({
+                                    page: 'detail',
+                                    id: notice.id,
+                                    tab: 'documents',
+                                    itemId: item.id,
+                                  })
+                                }
+                              >
+                                <FilePlus2 size={15} aria-hidden="true" />
+                                서류 보완
+                                <ArrowRight size={14} aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                          {notice.changes.some((change) => change.itemId === item.id) && (
+                            <button
+                              className={styles.relatedChange}
+                              onClick={() =>
+                                go({
+                                  page: 'detail',
+                                  id: notice.id,
+                                  tab: 'changes',
+                                  itemId: notice.changes.find((change) => change.itemId === item.id)?.id,
+                                })
+                              }
+                            >
+                              <History size={14} aria-hidden="true" />이 요건의 정정 전후 비교
+                              <ArrowRight size={14} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  )
+                })
+              ) : (
+                <EmptyState title="이 상태에 해당하는 항목이 없어요">
+                  <p>다른 상태를 선택하면 검토 결과를 볼 수 있어요.</p>
+                  <button className={styles.textButton} onClick={() => setFilter('all')}>
+                    전체 항목 보기 <ArrowRight size={14} />
+                  </button>
+                </EmptyState>
+              )}
+            </div>
+          </>
+        ) : (
+          <EmptyState title={ready ? '아직 등록된 검토 항목이 없어요' : '체크리스트를 준비하고 있어요'}>
+            <p>
+              {ready
+                ? '공고 요건이 준비되면 이곳에서 근거와 결과를 확인할 수 있어요.'
+                : '공고와 첨부 문서에서 요건을 확인한 뒤 표시할게요.'}
+            </p>
+          </EmptyState>
+        )}
+      </section>
+      <aside className={styles.aside}>
+        <section className={`${styles.card} ${styles.summaryCard}`}>
+          <div className={styles.asideHeading}>
+            <span className={styles.purpleIcon}>
+              <ShieldCheck size={19} />
+            </span>
+            <h2>서류 준비 현황</h2>
+          </div>
+          <div className={styles.progressSummary}>
+            <strong>
+              {complete}
+              <span> / {notice.items.length}</span>
+            </strong>
+            <span>요건 충족</span>
+          </div>
+          <div
+            className={styles.progressTrack}
+            role="progressbar"
+            aria-label="요건 충족 현황"
+            aria-valuenow={complete}
+            aria-valuemin={0}
+            aria-valuemax={notice.items.length || 1}
+          >
+            <span
+              style={{ width: `${notice.items.length ? (complete / notice.items.length) * 100 : 0}%` }}
+            />
+          </div>
+          <div className={styles.statusBreakdown}>
+            {(['NEEDS_UPDATE', 'MISSING', 'CHECK'] as Status[]).map((status) => (
+              <div key={status}>
+                <span className={`${styles.dot} ${statusInfo[status].className}`} />
+                {statusInfo[status].short}
+                <strong>{notice.items.filter((item) => item.status === status).length}</strong>
+              </div>
+            ))}
+          </div>
+          <button
+            className={styles.fullButton}
+            onClick={() => go({ page: 'detail', id: notice.id, tab: 'documents' })}
+          >
+            <UploadCloud size={16} aria-hidden="true" />
+            검토 서류 관리
+            <ArrowRight size={15} aria-hidden="true" />
+          </button>
+        </section>
+        <section className={styles.helpCard}>
+          <Info size={18} aria-hidden="true" />
+          <div>
+            <h3>근거를 함께 확인하세요</h3>
+            <p>
+              결과를 열면 공고의 요구사항과 내 서류의 발췌를 나란히 볼 수 있어요. 서류 검토와 실제 입찰
+              제출은 별개입니다.
+            </p>
+          </div>
+        </section>
+      </aside>
+    </div>
+  )
+}
+
+function Changes({
+  notice,
+  route,
+  go,
+  openEvidence,
+}: Pick<DetailProps, 'notice' | 'route' | 'go'> & { openEvidence: (evidence: Evidence) => void }) {
+  const [filter, setFilter] = useState<'all' | Change['category']>('all')
+  const changes = [...notice.changes].sort((a, b) => b.detectedAt.localeCompare(a.detectedAt))
+  const selectedRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (route.itemId) selectedRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }, [route.itemId])
+  const shown = changes.filter((change) => filter === 'all' || change.category === filter)
+  return (
+    <div className={styles.contentGrid}>
+      <section className={styles.card} aria-labelledby="changes-heading">
+        <div className={styles.cardHeading}>
+          <div>
+            <h2 id="changes-heading">
+              바뀐 내용, 한눈에 비교 <span className={styles.headingCount}>{changes.length}</span>
+            </h2>
+            <p>공고문에 적힌 변경 전·후 내용과 연결된 요건을 확인하세요.</p>
+          </div>
+          <History size={20} className={styles.mutedIcon} />
+        </div>
+        {changes.length > 0 ? (
+          <>
+            <div className={styles.versionBand}>
+              <span>
+                <span className={styles.muted}>이전 공식 차수</span>
+                <strong>{notice.previousRevision ?? '미확인'}</strong>
+              </span>
+              <ArrowRight size={17} aria-hidden="true" />
+              <span>
+                <span className={styles.muted}>현재 공식 차수</span>
+                <strong className={styles.purpleText}>{notice.revision ?? '미확인'}</strong>
+              </span>
+              <span className={styles.versionTag}>내부 버전 V{notice.version}</span>
+            </div>
+            <div className={styles.filters} aria-label="변경 유형 필터">
+              {(['all', '요건 변경', '마감 변경', '첨부 변경'] as const).map((value) => (
+                <button
+                  key={value}
+                  className={`${styles.filter} ${filter === value ? styles.activeFilter : ''}`}
+                  aria-pressed={filter === value}
+                  onClick={() => setFilter(value)}
+                >
+                  {value === 'all' ? '전체 변경' : value}
+                  <span>
+                    {value === 'all'
+                      ? changes.length
+                      : changes.filter((change) => change.category === value).length}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <div className={styles.changeList}>
+              {shown.length ? (
+                shown.map((change) => (
+                  <article
+                    key={change.id}
+                    ref={route.itemId === change.id ? selectedRef : undefined}
+                    className={`${styles.changeItem} ${route.itemId === change.id ? styles.selectedChange : ''}`}
+                  >
+                    <div className={styles.changeHeader}>
+                      <span
+                        className={`${styles.badge} ${change.category === '마감 변경' ? styles.check : styles.update}`}
+                      >
+                        {change.category === '마감 변경' ? (
+                          <Clock3 size={13} />
+                        ) : (
+                          <RefreshCw size={13} />
+                        )}
+                        {change.category}
+                      </span>
+                      <time dateTime={change.detectedAt}>{dateText(change.detectedAt)} 발견</time>
+                    </div>
+                    <h3>{change.summary}</h3>
+                    <div className={styles.evidencePair}>
+                      <EvidenceCard evidence={change.before} kind="before" onOpen={openEvidence} />
+                      <EvidenceCard evidence={change.after} kind="after" onOpen={openEvidence} />
+                    </div>
+                    {change.itemId && notice.items.some((item) => item.id === change.itemId) ? (
+                      <button
+                        className={styles.relatedChange}
+                        onClick={() =>
+                          go({ page: 'detail', id: notice.id, tab: 'checklist', itemId: change.itemId })
+                        }
+                      >
+                        <FileCheck2 size={14} aria-hidden="true" />
+                        연결된 요건 확인 <ArrowRight size={14} aria-hidden="true" />
+                      </button>
+                    ) : (
+                      <p className={styles.changeFootnote}>
+                        <Info size={14} aria-hidden="true" />
+                        공고 정보 변경 · 연결된 검토 항목 없음
+                      </p>
+                    )}
+                  </article>
+                ))
+              ) : (
+                <EmptyState icon={History} title="이 유형의 변경은 없어요">
+                  <p>전체 변경에서 다른 정정 내용을 확인해 보세요.</p>
+                  <button className={styles.textButton} onClick={() => setFilter('all')}>
+                    전체 변경 보기 <ArrowRight size={14} />
+                  </button>
+                </EmptyState>
+              )}
+            </div>
+          </>
+        ) : (
+          <EmptyState
+            icon={History}
+            title={
+              notice.phase === 'READY' ? '비교할 정정 내역이 없어요' : '정정 비교 결과를 준비 중이에요'
+            }
+          >
+            <p>
+              {notice.phase === 'READY'
+                ? '새 정정이 확인되면 변경 전·후 내용이 이곳에 표시됩니다.'
+                : '분석이 끝나기 전에는 변경 여부를 확정할 수 없어요.'}
+            </p>
+          </EmptyState>
+        )}
+      </section>
+      <aside className={styles.aside}>
+        <section className={`${styles.card} ${styles.summaryCard}`}>
+          <div className={styles.asideHeading}>
+            <span className={styles.purpleIcon}>
+              <History size={19} />
+            </span>
+            <h2>정정 요약</h2>
+          </div>
+          <div className={styles.changeCounts}>
+            {(['요건 변경', '마감 변경', '첨부 변경'] as const).map((category) => (
+              <div key={category}>
+                <span>{category}</span>
+                <strong>
+                  {changes.filter((change) => change.category === category).length}
+                  <small>건</small>
+                </strong>
+              </div>
+            ))}
+          </div>
+          <p className={styles.smallNote}>
+            정정으로 달라진 요건은 현재 버전의 체크리스트에서 다시 확인하세요.
+          </p>
+          <button
+            className={styles.fullButton}
+            onClick={() => go({ page: 'detail', id: notice.id, tab: 'checklist' })}
+          >
+            체크리스트 확인
+            <ArrowRight size={15} />
+          </button>
+        </section>
+        <section className={styles.helpCard}>
+          <Info size={18} />
+          <div>
+            <h3>공식 차수와 내부 버전</h3>
+            <p>
+              공식 차수는 발주기관의 공고 기준이고, V{notice.version}은 BidPatch에 저장된 검토
+              버전입니다.
+            </p>
+          </div>
+        </section>
+      </aside>
+    </div>
+  )
+}
+
+function DocumentRow({
+  doc,
+  notice,
+  remove,
+  replace,
+  go,
+  openEvidence,
+}: {
+  doc: Doc
+  notice: DetailProps['notice']
+  remove: DetailProps['remove']
+  replace: (doc: Doc) => void
+  go: DetailProps['go']
+  openEvidence: (evidence: Evidence) => void
+}) {
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const linkedItems = notice.items.filter((item) => item.documentEvidence?.file === doc.name)
+  return (
+    <article className={styles.documentRow}>
+      <span className={styles.fileIcon}>
+        <FileText size={22} aria-hidden="true" />
+        <span>{doc.name.split('.').pop()?.toUpperCase().slice(0, 5) ?? 'FILE'}</span>
+      </span>
+      <div className={styles.documentInfo}>
+        <h3>{doc.name}</h3>
+        <p>
+          {fileSize(doc.size)}
+          <span>·</span>
+          <time dateTime={doc.uploadedAt}>{dateText(doc.uploadedAt)} 추가</time>
+        </p>
+        <div className={styles.documentLabels}>
+          {doc.replacesDocumentId && (
+            <span className={styles.replacedLabel}>
+              <RefreshCw size={12} />
+              기존 파일 교체본
+            </span>
+          )}
+          {linkedItems.length > 0 ? (
+            <button
+              className={styles.documentLink}
+              onClick={() => {
+                const evidence = linkedItems[0].documentEvidence
+                if (evidence) openEvidence(evidence)
+              }}
+            >
+              <FileSearch size={13} />
+              검토 근거 {linkedItems.length}개 보기
+            </button>
+          ) : (
+            <span>
+              {notice.phase === 'REVIEWING' ? '검토 대기 · 재검토 중' : '연결된 검토 근거 없음'}
+            </span>
+          )}
+        </div>
+      </div>
+      <div className={styles.documentActions}>
+        {confirmDelete ? (
+          <div className={styles.deleteConfirm}>
+            <span>
+              {doc.replacesDocumentId
+                ? '교체본을 삭제하고 이전 파일로 되돌릴까요?'
+                : '이 파일을 삭제할까요?'}
+            </span>
+            <button className={styles.dangerButton} onClick={() => remove(doc.id)}>
+              삭제 확인
+            </button>
+            <button className={styles.quietButton} onClick={() => setConfirmDelete(false)}>
+              취소
+            </button>
+          </div>
+        ) : (
+          <>
+            <button className={styles.smallButton} onClick={() => replace(doc)}>
+              <RefreshCw size={13} aria-hidden="true" />
+              교체
+            </button>
+            <button
+              className={styles.iconButton}
+              aria-label={`${doc.name} 삭제`}
+              onClick={() => setConfirmDelete(true)}
+            >
+              <Trash2 size={16} />
+            </button>
+          </>
+        )}
+      </div>
+      {linkedItems.length > 0 && (
+        <button
+          className={styles.srOnlyAction}
+          onClick={() =>
+            go({ page: 'detail', id: notice.id, tab: 'checklist', itemId: linkedItems[0].id })
+          }
+        >
+          이 서류와 연결된 요건 열기
+        </button>
+      )}
+    </article>
+  )
+}
+
+function Documents({
+  notice,
+  route,
+  upload,
+  remove,
+  go,
+  openEvidence,
+}: Pick<DetailProps, 'notice' | 'route' | 'upload' | 'remove' | 'go'> & {
+  openEvidence: (evidence: Evidence) => void
+}) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const uploadRef = useRef<HTMLDivElement>(null)
+  const inputId = useId()
+  const [pending, setPending] = useState<File | null>(null)
+  const [replacesId, setReplacesId] = useState<string | undefined>()
+  const [dragging, setDragging] = useState(false)
+  const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
+  const item = notice.items.find((candidate) => candidate.id === route.itemId)
+  const replacedIds = new Set(notice.documents.map((doc) => doc.replacesDocumentId).filter(Boolean))
+  const currentDocuments = notice.documents.filter((doc) => !replacedIds.has(doc.id))
+  const previousDocuments = notice.documents.filter((doc) => replacedIds.has(doc.id))
+  const target = currentDocuments.find((doc) => doc.id === replacesId)
+  const reviewing = notice.phase === 'REVIEWING'
+  const [loadingExample, setLoadingExample] = useState(false)
+  async function selectExample() {
+    setError('')
+    setLoadingExample(true)
+    try {
+      const response = await fetch('./example-proof.docx')
+      if (!response.ok) throw new Error()
+      setPending(new File([await response.blob()], '추가 실적증명서 (데모용).docx'))
+    } catch {
+      setError('예시 파일을 불러오지 못했어요. 다시 시도해 주세요.')
+    } finally {
+      setLoadingExample(false)
+    }
+  }
+  const collect = (files: FileList | null) => {
+    setError('')
+    setMessage('')
+    if (!files?.length) return
+    setPending(null)
+    if (files.length > 1) {
+      setError('한 번에 파일 하나씩 추가해 주세요.')
+      return
+    }
+    const file = files[0]
+    if (!/\.(pdf|hwp|hwpx|doc|docx|xls|xlsx|png|jpe?g)$/i.test(file.name)) {
+      setError('PDF, HWP, HWPX, Word, Excel 또는 이미지 파일을 선택해 주세요.')
+      return
+    }
+    if (file.size === 0) {
+      setError('내용이 비어 있는 파일이에요. 다른 파일을 선택해 주세요.')
+      return
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      setError('파일당 20 MB 이하로 추가해 주세요.')
+      return
+    }
+    setPending(file)
+  }
+  const handleInput = (event: ChangeEvent<HTMLInputElement>) => {
+    collect(event.currentTarget.files)
+    event.currentTarget.value = ''
+  }
+  const onDrop = (event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault()
+    setDragging(false)
+    if (!reviewing) collect(event.dataTransfer.files)
+  }
+  const replace = (doc: Doc) => {
+    if (reviewing) {
+      setMessage('재검토가 끝난 뒤 파일을 교체해 주세요.')
+      return
+    }
+    setReplacesId(doc.id)
+    setPending(null)
+    setError('')
+    setMessage('')
+    uploadRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    inputRef.current?.click()
+  }
+  return (
+    <div className={styles.contentGrid}>
+      <div className={styles.documentMain}>
+        {item && (
+          <section className={styles.contextBanner}>
+            <span className={styles.contextIcon}>
+              <FilePlus2 size={20} />
+            </span>
+            <div>
+              <span>이 요건을 보완하고 있어요</span>
+              <h3>{item.title}</h3>
+              <p>{item.nextAction}</p>
+            </div>
+            <button
+              className={styles.iconButton}
+              onClick={() => go({ page: 'detail', id: notice.id, tab: 'checklist', itemId: item.id })}
+              aria-label="관련 검토 항목으로 돌아가기"
+            >
+              <ArrowUpRight size={19} />
+            </button>
+          </section>
+        )}
+        <section className={styles.card} aria-labelledby="upload-heading" ref={uploadRef}>
+          <div className={styles.cardHeading}>
+            <div>
+              <h2 id="upload-heading">{target ? '서류 교체하기' : '검토할 서류 추가'}</h2>
+              <p>
+                {target
+                  ? '보완한 파일을 올리면 선택한 기존 서류를 교체합니다.'
+                  : '증빙을 추가하면 현재 공고의 요건으로 다시 검토해요.'}
+              </p>
+            </div>
+            <span className={styles.purpleIcon}>
+              <FilePlus2 size={20} />
+            </span>
+          </div>
+          <div className={styles.uploadBody}>
+            {target && (
+              <div className={styles.replaceBanner}>
+                <RefreshCw size={15} />
+                <div>
+                  <span>교체할 기존 서류</span>
+                  <strong>{target.name}</strong>
+                </div>
+                <button
+                  className={styles.quietButton}
+                  onClick={() => {
+                    setReplacesId(undefined)
+                    setPending(null)
+                  }}
+                >
+                  교체 취소
+                </button>
+              </div>
+            )}
+            <input
+              ref={inputRef}
+              id={inputId}
+              className={styles.srOnly}
+              type="file"
+              accept=".pdf,.hwp,.hwpx,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg"
+              onChange={handleInput}
+              disabled={reviewing}
+              aria-describedby={`${inputId}-help`}
+            />
+            <label
+              htmlFor={inputId}
+              className={`${styles.dropzone} ${dragging ? styles.dragging : ''} ${reviewing ? styles.disabledDropzone : ''}`}
+              onDragOver={(event) => {
+                event.preventDefault()
+                if (!reviewing) setDragging(true)
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={onDrop}
+              tabIndex={reviewing ? -1 : 0}
+              role="button"
+              aria-disabled={reviewing}
+              onKeyDown={(event: KeyboardEvent<HTMLLabelElement>) => {
+                if (!reviewing && (event.key === 'Enter' || event.key === ' ')) {
+                  event.preventDefault()
+                  inputRef.current?.click()
+                }
+              }}
+            >
+              <span className={styles.uploadIcon}>
+                {reviewing ? (
+                  <LoaderCircle size={26} className={styles.spin} />
+                ) : (
+                  <UploadCloud size={27} />
+                )}
+              </span>
+              <strong>
+                {reviewing ? '추가한 서류를 재검토 중이에요' : '파일을 이곳에 놓거나 클릭해 주세요'}
+              </strong>
+              <span id={`${inputId}-help`}>
+                {reviewing
+                  ? '검토가 끝나면 결과가 자동으로 바뀝니다.'
+                  : 'PDF, HWP, HWPX, Word, Excel, 이미지 · 파일당 최대 20 MB'}
+              </span>
+              {!reviewing && (
+                <span className={styles.uploadChoose}>
+                  파일 선택
+                  <ArrowUpRight size={13} />
+                </span>
+              )}
+            </label>
+            {notice.id === 'system' &&
+              !reviewing &&
+              !pending &&
+              !target &&
+              notice.items.some((i) => i.id === 'proof' && i.status === 'NEEDS_UPDATE') && (
+                <button className={styles.sampleProof} onClick={selectExample} disabled={loadingExample}>
+                  <FilePlus2 size={16} aria-hidden="true" />
+                  {loadingExample ? '예시 파일 준비 중…' : '예시 실적증명서 선택'}
+                </button>
+              )}
+            {pending && (
+              <div className={styles.pendingFile}>
+                <FileText size={19} />
+                <div>
+                  <strong>{pending.name}</strong>
+                  <span>
+                    {fileSize(pending.size)} · {target ? '기존 서류를 교체할 파일' : '새로 추가할 증빙'}
+                  </span>
+                </div>
+                <button
+                  className={styles.iconButton}
+                  aria-label="선택한 파일 취소"
+                  onClick={() => setPending(null)}
+                >
+                  <X size={16} />
+                </button>
+                <button
+                  className={styles.primaryButton}
+                  disabled={reviewing}
+                  onClick={() => {
+                    upload(pending, target?.id)
+                    setMessage(
+                      `${pending.name} ${target ? '교체' : '추가'} 요청을 보냈어요. 재검토 결과를 확인해 주세요.`,
+                    )
+                    setPending(null)
+                    setReplacesId(undefined)
+                  }}
+                >
+                  {target ? '교체하고 재검토' : '추가하고 재검토'}
+                  <ArrowRight size={14} />
+                </button>
+              </div>
+            )}
+            {error && (
+              <p role="alert" className={styles.uploadError}>
+                <CircleAlert size={15} />
+                {error}
+              </p>
+            )}
+            {message && (
+              <p className={styles.uploadMessage} role="status">
+                <Info size={15} />
+                {message}
+              </p>
+            )}
+            <p className={styles.uploadFootnote}>
+              <ShieldCheck size={14} aria-hidden="true" />
+              데모에서는 파일명으로 검토를 시뮬레이션합니다. 예시 파일만 사용하세요. 실제 제출은
+              나라장터에서 진행하세요.
+            </p>
+          </div>
+        </section>
+        <section className={styles.card} aria-labelledby="documents-heading">
+          <div className={styles.cardHeading}>
+            <div>
+              <h2 id="documents-heading">
+                현재 검토 서류 <span className={styles.headingCount}>{currentDocuments.length}</span>
+              </h2>
+              <p>현재 공고의 검토에 사용하는 서류입니다.</p>
+            </div>
+          </div>
+          {currentDocuments.length ? (
+            <div className={styles.documentList}>
+              {[...currentDocuments]
+                .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt))
+                .map((doc) => (
+                  <DocumentRow
+                    key={doc.id}
+                    doc={doc}
+                    notice={notice}
+                    remove={remove}
+                    replace={replace}
+                    go={go}
+                    openEvidence={openEvidence}
+                  />
+                ))}
+            </div>
+          ) : (
+            <EmptyState icon={FolderOpen} title="아직 추가한 서류가 없어요">
+              <p>필요한 증빙을 하나씩 추가해 검토를 시작하세요.</p>
+              <button className={styles.textButton} onClick={() => inputRef.current?.click()}>
+                첫 서류 추가하기 <ArrowRight size={14} />
+              </button>
+            </EmptyState>
+          )}
+          {previousDocuments.length > 0 && (
+            <details className={styles.documentHistory}>
+              <summary>
+                <History size={15} />
+                교체 전 서류 <span>{previousDocuments.length}</span>
+                <ChevronDown size={15} />
+              </summary>
+              <p>아래 파일은 새 파일로 교체되어 현재 검토에서 제외됩니다.</p>
+              {previousDocuments.map((doc) => (
+                <div key={doc.id}>
+                  <FileText size={16} />
+                  <span>
+                    <strong>{doc.name}</strong>
+                    <small>
+                      {fileSize(doc.size)} · {dateText(doc.uploadedAt)} 추가
+                    </small>
+                  </span>
+                  <span className={styles.badge}>교체됨</span>
+                </div>
+              ))}
+            </details>
+          )}
+        </section>
+      </div>
+      <aside className={styles.aside}>
+        <section className={`${styles.card} ${styles.summaryCard}`}>
+          <div className={styles.asideHeading}>
+            <span className={styles.purpleIcon}>
+              <FileCheck2 size={19} />
+            </span>
+            <h2>서류 보완 순서</h2>
+          </div>
+          <ol className={styles.steps}>
+            <li>
+              <span>1</span>
+              <div>
+                <strong>필요한 증빙 확인</strong>
+                <p>체크리스트의 공고 근거를 확인해요.</p>
+              </div>
+            </li>
+            <li>
+              <span>2</span>
+              <div>
+                <strong>파일 추가 또는 교체</strong>
+                <p>추가 증빙은 새 파일로, 수정본은 기존 파일 교체로 올려요.</p>
+              </div>
+            </li>
+            <li>
+              <span>3</span>
+              <div>
+                <strong>재검토 결과 확인</strong>
+                <p>결과가 갱신되면 보완된 요건을 확인해요.</p>
+              </div>
+            </li>
+          </ol>
+          <button
+            className={styles.fullButton}
+            onClick={() => go({ page: 'detail', id: notice.id, tab: 'checklist', itemId: item?.id })}
+          >
+            체크리스트로 돌아가기
+            <ArrowRight size={15} />
+          </button>
+        </section>
+        <section className={styles.helpCard}>
+          <Info size={18} />
+          <div>
+            <h3>추가와 교체를 구분하세요</h3>
+            <p>
+              새 증빙은 기존 서류와 함께 검토합니다. 교체는 선택한 기존 서류 대신 새 파일을 사용합니다.
+            </p>
+          </div>
+        </section>
+      </aside>
+    </div>
+  )
+}
+
+function Submission({ notice, mark, go }: Pick<DetailProps, 'notice' | 'mark' | 'go'>) {
+  const [message, setMessage] = useState('')
+  const done = notice.units.filter((unit) => unit.markedAt).length
+  const canMark = notice.phase === 'READY' && notice.revision !== null
+  const blockedReason =
+    notice.revision === null
+      ? '공식 차수가 확인된 후 제출 여부를 표시할 수 있어요.'
+      : '검토가 완료된 후 제출 여부를 표시할 수 있어요.'
+  return (
+    <div className={styles.contentGrid}>
+      <section className={styles.card} aria-labelledby="submission-heading">
+        <div className={styles.cardHeading}>
+          <div>
+            <h2 id="submission-heading">제출 여부를 직접 기록하세요</h2>
+            <p>공식 차수 {notice.revision ?? '미확인'} · 실제 제출 후 제출 단위별로 표시해 주세요.</p>
+          </div>
+          <span className={styles.purpleIcon}>
+            <CheckCheck size={21} />
+          </span>
+        </div>
+        <div className={styles.submissionNotice}>
+          <Info size={18} />
+          <p>
+            이 표시는 사용자가 남기는 기록입니다. 실제 접수 여부와 접수증은{' '}
+            <a href="https://www.g2b.go.kr/" target="_blank" rel="noreferrer">
+              나라장터
+              <ArrowUpRight size={13} />
+            </a>
+            에서 확인해 주세요.
+          </p>
+        </div>
+        {!canMark && (
+          <p className={styles.submissionMessage} role="status">
+            {blockedReason}
+          </p>
+        )}
+        {notice.units.length ? (
+          <div className={styles.unitList}>
+            {notice.units.map((unit) => (
+              <article
+                className={`${styles.unit} ${unit.markedAt ? styles.markedUnit : ''}`}
+                key={unit.code}
+              >
+                <span className={styles.unitIcon}>
+                  {unit.markedAt ? <CheckCheck size={21} /> : <FileText size={21} />}
+                </span>
+                <div className={styles.unitInfo}>
+                  <h3>{unit.label}</h3>
+                  {unit.markedAt ? (
+                    <>
+                      <span className={`${styles.badge} ${styles.met}`}>
+                        <Check size={13} />
+                        제출 완료 · 직접 표시
+                      </span>
+                      <p>
+                        <time dateTime={unit.markedAt}>{dateText(unit.markedAt)}</time>에 표시
+                      </p>
+                    </>
+                  ) : (
+                    <p>제출 여부 미확인</p>
+                  )}
+                </div>
+                <button
+                  className={unit.markedAt ? styles.smallButton : styles.primaryButton}
+                  disabled={!canMark}
+                  title={!canMark ? blockedReason : undefined}
+                  aria-label={`${unit.label} ${unit.markedAt ? '제출 완료 표시 해제' : '제출 완료로 직접 표시'}`}
+                  onClick={() => {
+                    mark(unit.code, !unit.markedAt)
+                    setMessage(
+                      `${unit.label}: ${unit.markedAt ? '제출 완료 표시를 해제했어요.' : '제출 완료로 직접 표시했어요.'}`,
+                    )
+                  }}
+                >
+                  {unit.markedAt ? (
+                    <>
+                      <RefreshCw size={14} />
+                      표시 해제
+                    </>
+                  ) : (
+                    <>
+                      <Check size={15} />
+                      제출 완료 표시
+                    </>
+                  )}
+                </button>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <EmptyState icon={CheckCheck} title="제출 단위가 아직 확인되지 않았어요">
+            <p>공고 정보에서 제출 단위가 확인되면 표시할 수 있어요.</p>
+          </EmptyState>
+        )}
+        {message && (
+          <p className={styles.submissionMessage} role="status">
+            {message}
+          </p>
+        )}
+        <div className={styles.submissionFooter}>
+          <ShieldCheck size={16} />
+          <p>서류 업로드와 요건 충족은 제출 완료를 뜻하지 않습니다.</p>
+        </div>
+      </section>
+      <aside className={styles.aside}>
+        <section className={`${styles.card} ${styles.summaryCard}`}>
+          <div className={styles.asideHeading}>
+            <span className={styles.purpleIcon}>
+              <CheckCheck size={19} />
+            </span>
+            <h2>나의 제출 기록</h2>
+          </div>
+          <div className={styles.progressSummary}>
+            <strong>
+              {done}
+              <span> / {notice.units.length}</span>
+            </strong>
+            <span>단위 직접 표시</span>
+          </div>
+          <div
+            className={styles.progressTrack}
+            role="progressbar"
+            aria-label="직접 표시한 제출 단위"
+            aria-valuenow={done}
+            aria-valuemin={0}
+            aria-valuemax={notice.units.length || 1}
+          >
+            <span
+              style={{ width: `${notice.units.length ? (done / notice.units.length) * 100 : 0}%` }}
+            />
+          </div>
+          <p className={styles.smallNote}>
+            {done === notice.units.length && done > 0
+              ? '모든 단위에 제출 완료를 표시했어요. 실제 접수증도 확인해 주세요.'
+              : '제출을 마친 단위만 완료로 표시해 주세요.'}
+          </p>
+          <a
+            className={styles.fullButton}
+            href="https://www.g2b.go.kr/"
+            target="_blank"
+            rel="noreferrer"
+          >
+            나라장터 열기
+            <ArrowUpRight size={15} />
+          </a>
+        </section>
+        <section className={styles.helpCard}>
+          <FileCheck2 size={18} />
+          <div>
+            <h3>제출 전 마지막 확인</h3>
+            <p>최신 공고 차수와 마감, 정정된 요건을 확인한 뒤 제출해 주세요.</p>
+            <button
+              className={styles.textButton}
+              onClick={() => go({ page: 'detail', id: notice.id, tab: 'checklist' })}
+            >
+              체크리스트 확인
+              <ArrowRight size={14} />
+            </button>
+          </div>
+        </section>
+      </aside>
+    </div>
+  )
+}
+
+function DetailContent(props: DetailProps) {
+  const { notice, route, go, now } = props
+  const tab = route.tab ?? 'checklist'
+  const [evidence, setEvidence] = useState<Evidence | null>(null)
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
+  const remaining = daysLeft(notice.deadline, now)
+  const replacedIds = new Set(notice.documents.map((doc) => doc.replacesDocumentId))
+  const documentCount = notice.documents.filter((doc) => !replacedIds.has(doc.id)).length
+  const complete = notice.items.filter((item) => item.status === 'MET').length
+  const pending = notice.items.length - complete
+  const alertChange =
+    notice.changes.find(
+      (change) =>
+        change.itemId && notice.items.some((item) => item.id === change.itemId && item.status !== 'MET'),
+    ) ?? notice.changes[0]
+  const phaseContent =
+    notice.phase === 'COLLECTING'
+      ? {
+          title: '공고와 첨부 문서를 수집하고 있어요',
+          text: '수집이 끝나면 요건별 체크리스트를 만들어요. 아직 검토 결과가 확정되지 않았습니다.',
+          icon: LoaderCircle,
+        }
+      : notice.phase === 'REVIEWING'
+        ? {
+            title: '최신 서류로 다시 검토하고 있어요',
+            text: `아래 결과는 V${notice.version} 기준의 이전 검토 결과일 수 있어요. 완료되면 자동으로 갱신됩니다.`,
+            icon: LoaderCircle,
+          }
+        : notice.phase === 'FAILED'
+          ? {
+              title: '검토 결과를 불러오지 못했어요',
+              text: '현재 표시된 내용을 최신 결과로 판단하지 마세요. 잠시 후 공고를 다시 열어 확인해 주세요.',
+              icon: CircleAlert,
+            }
+          : null
+  const selectTab = (next: Tab) => go({ page: 'detail', id: notice.id, tab: next })
+  const onTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let next = index
+    if (event.key === 'ArrowRight') next = (index + 1) % tabs.length
+    else if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length
+    else if (event.key === 'Home') next = 0
+    else if (event.key === 'End') next = tabs.length - 1
+    else return
+    event.preventDefault()
+    selectTab(tabs[next].id)
+    tabRefs.current[next]?.focus()
+  }
+  return (
+    <div className={styles.detail}>
+      <section className={`${styles.card} ${styles.noticeHeader}`} aria-labelledby="notice-title">
+        <div className={styles.noticeMain}>
+          <div className={styles.noticeEyebrow}>
+            <span
+              className={`${styles.badge} ${notice.status === 'ACTIVE' ? styles.met : notice.status === 'ENDED' ? styles.neutral : styles.check}`}
+            >
+              {notice.status === 'ACTIVE' ? (
+                <Circle size={7} fill="currentColor" />
+              ) : notice.status === 'ENDED' ? (
+                <Check size={13} />
+              ) : (
+                <Info size={13} />
+              )}
+              {notice.status === 'ACTIVE'
+                ? '진행 중'
+                : notice.status === 'ENDED'
+                  ? '종료된 공고'
+                  : '상태 미확인'}
+            </span>
+            <span>{notice.agency}</span>
+          </div>
+          <h1 id="notice-title">{notice.title}</h1>
+          <div className={styles.noticeMeta}>
+            <span>
+              공고번호 <strong>{notice.number}</strong>
+            </span>
+            <span>
+              공식 차수 <strong>{notice.revision ?? '미확인'}</strong>
+            </span>
+            <span className={styles.versionTag}>내부 버전 V{notice.version}</span>
+          </div>
+        </div>
+        <div className={styles.deadlineBlock}>
+          <span>
+            <CalendarDays size={14} />
+            입찰 마감 <small>KST</small>
+          </span>
+          <strong>{dateText(notice.deadline)}</strong>
+          <span className={styles.deadlineBottom}>
+            {notice.status === 'ENDED' ||
+            (notice.deadline !== null && Date.parse(notice.deadline) <= Date.parse(now)) ? (
+              <span className={`${styles.badge} ${styles.neutral}`}>마감 종료</span>
+            ) : remaining === null ? (
+              <span className={`${styles.badge} ${styles.check}`}>마감 미확인</span>
+            ) : (
+              <span className={`${styles.badge} ${remaining <= 3 ? styles.update : styles.purpleBadge}`}>
+                {remaining === 0 ? '오늘 마감' : `D-${remaining}`}
+              </span>
+            )}
+            <span>한국 시간 기준</span>
+          </span>
+        </div>
+      </section>
+      {phaseContent && (
+        <div
+          className={`${styles.phaseBanner} ${notice.phase === 'FAILED' ? styles.failureBanner : ''}`}
+          role="status"
+        >
+          <phaseContent.icon size={20} className={notice.phase === 'FAILED' ? '' : styles.spin} />
+          <div>
+            <strong>{phaseContent.title}</strong>
+            <p>{phaseContent.text}</p>
+          </div>
+        </div>
+      )}
+      {notice.status === 'UNKNOWN' && (
+        <div className={styles.phaseBanner}>
+          <Info size={20} />
+          <div>
+            <strong>공고의 진행 상태를 직접 확인해 주세요</strong>
+            <p>현재 진행 여부가 확인되지 않았어요. 최신 공고 정보는 나라장터에서 확인할 수 있습니다.</p>
+          </div>
+          <a
+            className={styles.textButton}
+            href="https://www.g2b.go.kr/"
+            target="_blank"
+            rel="noreferrer"
+          >
+            나라장터
+            <ArrowUpRight size={14} />
+          </a>
+        </div>
+      )}
+      {alertChange && tab === 'checklist' && (
+        <div className={styles.changeBanner}>
+          <span className={styles.changeBannerIcon}>
+            <History size={20} />
+          </span>
+          <div>
+            <strong>최근 정정 내역</strong>
+            <p>{alertChange.summary}</p>
+          </div>
+          <button
+            className={styles.textButton}
+            onClick={() => go({ page: 'detail', id: notice.id, tab: 'changes', itemId: alertChange.id })}
+          >
+            전후 비교
+            <ArrowRight size={15} />
+          </button>
+        </div>
+      )}
+      <div className={styles.tabBar} role="tablist" aria-label="공고 상세 메뉴">
+        {tabs.map(({ id, label, icon: Icon }, index) => (
+          <button
+            ref={(element) => {
+              tabRefs.current[index] = element
+            }}
+            key={id}
+            type="button"
+            id={`tab-${id}`}
+            role="tab"
+            aria-selected={tab === id}
+            aria-controls={`panel-${id}`}
+            tabIndex={tab === id ? 0 : -1}
+            onKeyDown={(event) => onTabKeyDown(event, index)}
+            onClick={() => selectTab(id)}
+            className={`${styles.tab} ${tab === id ? styles.activeTab : ''}`}
+          >
+            <Icon size={17} aria-hidden="true" />
+            {label}
+            {id === 'checklist' && pending > 0 && <span>{pending}</span>}
+            {id === 'changes' && notice.changes.length > 0 && <span>{notice.changes.length}</span>}
+            {id === 'documents' && <span>{documentCount}</span>}
+          </button>
+        ))}
+      </div>
+      <div
+        id={`panel-${tab}`}
+        role="tabpanel"
+        aria-labelledby={`tab-${tab}`}
+        tabIndex={0}
+        className={styles.tabPanel}
+      >
+        {tab === 'checklist' && (
+          <Checklist
+            key={route.itemId ?? 'all'}
+            notice={notice}
+            route={route}
+            go={go}
+            openEvidence={setEvidence}
+          />
+        )}
+        {tab === 'changes' && (
+          <Changes
+            key={route.itemId ?? 'all'}
+            notice={notice}
+            route={route}
+            go={go}
+            openEvidence={setEvidence}
+          />
+        )}
+        {tab === 'documents' &&
+          (notice.version > 0 ? (
+            <Documents {...props} openEvidence={setEvidence} />
+          ) : (
+            <EmptyState title="공고 수집 후 서류를 추가할 수 있어요">
+              <p>공고 버전과 제출 요건을 확인한 뒤 다시 시도해 주세요.</p>
+            </EmptyState>
+          ))}
+        {tab === 'submission' && <Submission {...props} />}
+      </div>
+      {evidence && <EvidenceDialog evidence={evidence} close={() => setEvidence(null)} />}
+    </div>
+  )
+}
+
+export default function NoticeDetail(props: DetailProps) {
+  return <DetailContent key={props.notice.id} {...props} />
+}

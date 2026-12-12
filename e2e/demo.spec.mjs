@@ -1,0 +1,80 @@
+import { test, expect } from '@playwright/test'
+
+const button = (page, name) => page.getByRole('button', { name, exact: true })
+const tab = (page, name) => page.getByRole('tab', { name })
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('./')
+  await expect(page.getByRole('heading', { name: '대시보드' })).toBeVisible()
+})
+
+test('정정 근거에서 예시 증빙을 보완하고 홈 집계와 제출 표시를 확인한다', async ({ page }) => {
+  await expect(page.getByRole('button', { name: /오늘 할 일\s*4\s*건/ })).toBeVisible()
+  await page.getByText('유사 사업 실적증명서 1건 추가', { exact: true }).click()
+  await tab(page, /정정 비교/).click()
+  for (const amount of [1, 2]) {
+    await expect(
+      page.getByText('유사 사업 실적증명서 ' + amount + '건을 제출해야 합니다.'),
+    ).toBeVisible()
+  }
+  await button(page, '연결된 요건 확인').click()
+  await button(page, '서류 보완').click()
+  await button(page, '예시 실적증명서 선택').click()
+  await button(page, '추가하고 재검토').click()
+  await expect(page.getByRole('heading', { name: '추가 실적증명서 (데모용).docx' })).toBeVisible()
+  await expect(tab(page, /^체크리스트$/)).toBeVisible()
+  await tab(page, /제출 표시/).click()
+  await button(page, '실적증명서 제출 완료로 직접 표시').click()
+  await button(page, '실적증명서 제출 완료 표시 해제').click()
+  await button(page, '대시보드').click()
+  await expect(page.getByRole('button', { name: /오늘 할 일\s*3\s*건/ })).toBeVisible()
+  await button(page, '로그인').click()
+  const dialog = page.getByRole('dialog')
+  await button(dialog, '예시 계정 자동 입력').click()
+  await button(dialog, '로그인').click()
+  await expect(button(page, '내 계정')).toBeVisible()
+  await expect(page.getByRole('button', { name: /오늘 할 일\s*4\s*건/ })).toBeVisible()
+  await button(page, '내 계정').click()
+  await button(dialog, '로그아웃').click()
+  await expect(button(page, '로그인')).toBeVisible()
+})
+
+test('모바일에서 예시 회원가입과 로그인 후 새로고침하면 초기화한다', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await button(page, '로그인').click()
+  const dialog = page.getByRole('dialog')
+  await button(dialog, '회원가입').click()
+  await dialog.getByLabel(/예시 이메일/).fill('demo-check@example.com')
+  await dialog.getByLabel('데모 비밀번호').fill('Readme-sample-2026')
+  await button(dialog, '회원가입').click()
+  await expect(dialog.getByRole('status')).toContainText('가입했어요')
+  await dialog.getByLabel('데모 비밀번호').fill('Readme-sample-2026')
+  await button(dialog, '로그인').click()
+  await expect(button(page, '내 계정')).toBeVisible()
+  await page.reload()
+  await expect(button(page, '로그인')).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
+})
+
+test('screenshots · README 화면과 직접 링크', async ({ page }) => {
+  for (const [name, route, heading] of [
+    ['dashboard', 'home', '대시보드'],
+    ['changes', 'detail?id=system&tab=changes', '바뀐 내용'],
+    ['review', 'detail?id=system&tab=checklist', '요건별 검토 결과'],
+  ]) {
+    await page.goto('./#/' + route)
+    await expect(page.getByRole('heading', { name: new RegExp(heading) }).first()).toBeVisible()
+    await page.evaluate(() => document.fonts.ready)
+    await expect(page.locator('img[src$="mark.svg"]')).toHaveJSProperty('complete', true)
+    expect(await page.locator('img[src$="mark.svg"]').evaluate((el) => el.naturalWidth)).toBeGreaterThan(
+      0,
+    )
+    if (process.env.npm_lifecycle_event === 'screenshots') {
+      await page.screenshot({
+        path: 'docs/screens/' + name + '.png',
+        fullPage: true,
+        animations: 'disabled',
+      })
+    }
+  }
+})
