@@ -1,0 +1,192 @@
+import type {
+  Candidate,
+  Checklist,
+  Comparison,
+  DocumentDto,
+  ImportResult,
+  Page,
+  Review,
+  Session,
+  Submission,
+  Submissions,
+  Tracked,
+  User,
+  Version,
+} from './types.ts'
+
+export const baseUrl = import.meta.env?.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') ?? ''
+export const live = Boolean(baseUrl)
+
+const errors: Record<string, string> = {
+  DOCUMENT_NOT_CURRENT: '이미 보완되었거나 삭제된 서류입니다. 최신 파일을 확인해 주세요.',
+  CHECKLIST_NOT_READY: '체크리스트가 준비된 후에 표시할 수 있습니다.',
+  OFFICIAL_REVISION_REQUIRED: '공식 차수가 확인되지 않았습니다.',
+  RESOURCE_NOT_FOUND: '항목이 삭제되었거나 접근할 수 없습니다.',
+  EMAIL_ALREADY_EXISTS: '이미 가입된 이메일입니다.',
+  IDEMPOTENCY_KEY_CONFLICT: '요청이 중복되었습니다. 처리 결과를 확인해 주세요.',
+}
+export class ApiError extends Error {
+  status: number
+  code: string
+  constructor(status: number, code = '', login = false) {
+    const messages: Record<number, string> = {
+      0: '서버에 연결하지 못했습니다. 네트워크를 확인해 주세요.',
+      400: '입력한 내용을 확인해 주세요.',
+      401: login
+        ? '이메일 또는 비밀번호를 확인해 주세요.'
+        : '로그인이 만료되었습니다. 다시 로그인해 주세요.',
+      403: '이 작업을 수행할 권한이 없습니다.',
+      404: errors.RESOURCE_NOT_FOUND,
+      409: '현재 상태와 요청이 일치하지 않습니다. 최신 정보를 확인해 주세요.',
+      413: '파일이 서버 허용 용량을 초과했습니다.',
+      415: '지원하지 않는 파일 형식입니다.',
+      429: '요청이 많습니다. 잠시 후 다시 시도해 주세요.',
+      502: '서버 응답 형식을 확인해 주세요.',
+    }
+    super(
+      Object.hasOwn(errors, code)
+        ? errors[code]
+        : (messages[status] ?? '요청을 처리하지 못했습니다. 잠시 후 다시 시도해 주세요.'),
+    )
+    this.status = status
+    this.code = code
+  }
+}
+
+const segment = (id: string) => {
+  if (!id || id === '.' || id === '..') throw new ApiError(400)
+  return encodeURIComponent(id)
+}
+const path = (id: string) => '/tracked-notices/' + segment(id)
+const json = (data: unknown, method = 'POST'): RequestInit => ({ method, body: JSON.stringify(data) })
+const query = (params: Record<string, string | undefined>) => {
+  const search = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) if (v) search.set(k, v)
+  return search.size ? '?' + search : ''
+}
+
+export async function collect<T>(load: (cursor?: string) => Promise<Page<T>>) {
+  const result: T[] = []
+  const seen = new Set<string>()
+  let cursor: string | undefined
+  do {
+    const page = await load(cursor)
+    if (!Array.isArray(page?.items)) throw new ApiError(502)
+    result.push(...page.items)
+    cursor = page.nextCursor ?? undefined
+    if (cursor && seen.has(cursor)) throw new ApiError(502)
+    if (cursor) seen.add(cursor)
+  } while (cursor)
+  return result
+}
+
+// A client belongs to one session. Never replace its token while requests are in flight.
+export function createClient(base: string, token?: string, signal?: AbortSignal, expire?: () => void) {
+  async function request<T>(route: string, init: RequestInit = {}, binary = false): Promise<T> {
+    if (!base) throw new ApiError(0)
+    const headers = new Headers(init.headers)
+    headers.set('Accept', binary ? '*/*' : 'application/json')
+    if (token) headers.set('Authorization', 'Bearer ' + token)
+    if (typeof init.body === 'string') headers.set('Content-Type', 'application/json')
+    const timeout = AbortSignal.timeout(binary || init.body instanceof FormData ? 90000 : 20000)
+    const options = { ...init, headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }
+    let response: Response
+    try {
+      response = await fetch(base + route, {
+        ...options,
+        cache: 'no-store',
+        credentials: 'omit',
+        redirect: 'error',
+      })
+    } catch {
+      throw new ApiError(0)
+    }
+    if (!response.ok) {
+      if (response.status === 401 && token) expire?.()
+      const body = await response.json().catch(() => null)
+      throw new ApiError(response.status, body?.error?.code ?? body?.code, !token)
+    }
+    if (response.status === 204) return undefined as T
+    if (binary) {
+      if (response.headers.get('content-type')?.includes('text/html')) throw new ApiError(502)
+      return (await response.blob()) as T
+    }
+    try {
+      return (await response.json()) as T
+    } catch {
+      throw new ApiError(502)
+    }
+  }
+  return {
+    signup: (name: string, email: string, password: string) =>
+      request<{ user: User }>('/auth/signup', json({ name, email, password })),
+    login: async (email: string, password: string) => {
+      const session = await request<Session>('/auth/login', json({ email, password }))
+      if (!session?.user?.id || !session.accessToken || !(Date.parse(session.expiresAt) > Date.now()))
+        throw new ApiError(502)
+      return session
+    },
+    me: () => request<{ user: User }>('/users/me'),
+    logout: () => request<void>('/auth/logout', { method: 'POST' }),
+    importNotices: (candidates: Candidate[], key: string) =>
+      request<Pick<ImportResult, 'importId' | 'status'>>('/tracked-notice-imports', {
+        ...json({ candidates }),
+        headers: { 'Idempotency-Key': key },
+      }),
+    importResult: (id: string) => request<ImportResult>('/tracked-notice-imports/' + segment(id)),
+    notices: (status?: Tracked['status']) =>
+      collect((cursor) => request<Page<Tracked>>('/tracked-notices' + query({ status, cursor }))),
+    detail: (id: string) => request<Tracked>(path(id)),
+    versions: (id: string) =>
+      collect((cursor) => request<Page<Version>>(path(id) + '/versions' + query({ cursor }))),
+    checklist: (id: string, noticeVersionId: string) =>
+      request<Checklist>(path(id) + '/checklist' + query({ noticeVersionId })),
+    untrack: (id: string) => request<void>(path(id), { method: 'DELETE' }),
+    documents: (id: string) =>
+      collect((cursor) => request<Page<DocumentDto>>(path(id) + '/documents' + query({ cursor }))),
+    upload: (id: string, file: File, replacesDocumentId: string | undefined, key: string) => {
+      const body = new FormData()
+      body.append('file', file)
+      if (replacesDocumentId) body.append('replacesDocumentId', replacesDocumentId)
+      return request<{ document: DocumentDto }>(path(id) + '/documents', {
+        method: 'POST',
+        body,
+        headers: { 'Idempotency-Key': key },
+      })
+    },
+    remove: (id: string, doc: string) =>
+      request<void>(path(id) + '/documents/' + segment(doc), { method: 'DELETE' }),
+    download: (id: string, doc: string) =>
+      request<Blob>(path(id) + '/documents/' + segment(doc) + '/download', {}, true),
+    attachment: (id: string, version: string, attachment: string) =>
+      request<Blob>(
+        path(id) + '/versions/' + segment(version) + '/attachments/' + segment(attachment) + '/download',
+        {},
+        true,
+      ),
+    review: async (id: string, noticeVersionId: string, reviewId?: string) => {
+      const load = (cursor?: string) =>
+        request<Review>(path(id) + '/review-results' + query({ noticeVersionId, reviewId, cursor }))
+      const first = await load()
+      if (!first.nextCursor) return first
+      const history = await collect<Review['history'][number]>(async (cursor) => {
+        const r = cursor ? await load(cursor) : first
+        return { items: r.history, nextCursor: r.nextCursor }
+      })
+      return { ...first, history, nextCursor: null }
+    },
+    changes: (id: string, toVersionId?: string) =>
+      collect((cursor) =>
+        request<Page<Comparison>>(path(id) + '/changes' + query({ toVersionId, cursor })),
+      ),
+    submissions: (id: string, noticeVersionId: string) =>
+      request<Submissions>(path(id) + '/submission-statuses' + query({ noticeVersionId })),
+    mark: (id: string, unit: string, noticeVersionId: string, markedSubmitted: boolean) =>
+      request<Pick<Submissions, 'noticeVersionId' | 'officialRevision'> & { item: Submission }>(
+        path(id) + '/submission-statuses/' + segment(unit),
+        json({ noticeVersionId, markedSubmitted }, 'PUT'),
+      ),
+  }
+}
+export type Client = ReturnType<typeof createClient>
+export const api = createClient(baseUrl)

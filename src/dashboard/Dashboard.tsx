@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { ChevronRight, FileQuestion, FileText, PencilLine, SearchCheck } from 'lucide-react'
 import { dateText, daysLeft } from '../data'
 import type { Notice, Route, ViewProps } from '../model'
+import { compareDeadlines, comparisonNote, isUrgent, tasksFor } from '../lists/listModel'
 import Illustration from './Illustration'
 import s from './Dashboard.module.css'
 
@@ -10,7 +11,15 @@ const issues = {
   MISSING: { label: '검토 파일에서 확인되지 않음', Icon: FileQuestion, color: s.orange },
   CHECK: { label: '확인 필요', Icon: SearchCheck, color: s.blue },
 }
-const phases = { COLLECTING: '수집 중', REVIEWING: '검토 중', FAILED: '조회 실패' }
+const phases = {
+  COLLECTING: '수집 중',
+  REVIEWING: '검토 중',
+  FAILED: '분석 실패',
+  NO_UPLOADS: '검토 서류 없음',
+  WAITING_FOR_CHECKLIST: '체크리스트 준비 중',
+  QUEUED: '검토 대기 중',
+  RUNNING: '검토 중',
+}
 
 function statusText(n: Notice) {
   if (n.phase !== 'READY') return phases[n.phase]
@@ -44,15 +53,19 @@ function Panel({
   )
 }
 
-function Due({ notice, now }: { notice: Notice; now: string }) {
-  const days = daysLeft(notice.deadline, now)
+function Due({ deadline, now }: { deadline: string | null; now: string }) {
+  const days = daysLeft(deadline, now)
   if (days === null) return <span className={s.sub}>마감 미확인</span>
   return (
     <span className={s.due}>
       <strong className={days <= 3 ? s.orange : s.violet}>
-        {days < 0 ? '기한 경과' : days === 0 ? 'D-Day' : 'D-' + days}
+        {deadline && Date.parse(deadline) < Date.parse(now)
+          ? '기한 경과'
+          : days === 0
+            ? 'D-Day'
+            : 'D-' + days}
       </strong>
-      <span className={s.sub}>{dateText(notice.deadline)}</span>
+      <span className={s.sub}>{dateText(deadline)}</span>
     </span>
   )
 }
@@ -77,17 +90,15 @@ export default function Dashboard({ notices, now, go }: ViewProps) {
     .filter((n) => n.status === 'ACTIVE')
     .sort((a, b) => deadlineTime(a) - deadlineTime(b))
   const upcoming = active.filter((n) => n.deadline && deadlineTime(n) >= Date.parse(now))
-  const urgent = active.filter((n) => {
-    const days = daysLeft(n.deadline, now)
-    return days !== null && days >= 0 && days <= 3
-  })
-  const tasks = active.flatMap((n) =>
-    n.phase === 'READY'
-      ? n.items.flatMap((item) =>
-          item.status === 'MET' ? [] : [{ n, item, issue: issues[item.status] }],
-        )
-      : [],
-  )
+  const urgent = active.filter((n) => isUrgent(n, now))
+  const tasks = tasksFor(active)
+    .sort(compareDeadlines)
+    .map(({ notice: n, item, deadline }) => ({
+      n,
+      item,
+      deadline,
+      issue: issues[item.status],
+    }))
   const changes = notices
     .flatMap((n) => n.changes.map((change) => ({ n, change })))
     .sort((a, b) => Date.parse(b.change.detectedAt) - Date.parse(a.change.detectedAt))
@@ -100,6 +111,7 @@ export default function Dashboard({ notices, now, go }: ViewProps) {
   ] as const
   const open = (n: Notice, target: Pick<Route, 'tab' | 'itemId'> = {}) =>
     go({ page: 'detail', id: n.id, tab: 'checklist', ...target })
+  const comparison = comparisonNote(notices)
   const incomplete = notices.some((n) => n.phase !== 'READY')
 
   return (
@@ -128,7 +140,7 @@ export default function Dashboard({ notices, now, go }: ViewProps) {
       ) : (
         <div className={s.grid}>
           <Panel title="오늘 할 일" count={tasks.length} more={() => go({ page: 'tasks' })}>
-            {tasks.slice(0, 4).map(({ n, item, issue }) => (
+            {tasks.slice(0, 4).map(({ n, item, deadline, issue }) => (
               <button
                 key={n.id + ':' + item.id}
                 className={s.row}
@@ -146,7 +158,7 @@ export default function Dashboard({ notices, now, go }: ViewProps) {
                   <strong>{item.nextAction || item.title}</strong>
                   <span className={s.sub}>{n.title}</span>
                 </span>
-                <Due notice={n} now={now} />
+                <Due deadline={deadline} now={now} />
                 <ChevronRight className={s.arrow} size={17} />
               </button>
             ))}
@@ -165,7 +177,7 @@ export default function Dashboard({ notices, now, go }: ViewProps) {
                   <strong>{n.title}</strong>
                   <span className={s.sub}>{n.agency}</span>
                 </span>
-                <Due notice={n} now={now} />
+                <Due deadline={n.deadline} now={now} />
               </button>
             ))}
             {!upcoming.length && <p className={s.empty}>예정된 마감 일정이 없습니다.</p>}
@@ -205,7 +217,8 @@ export default function Dashboard({ notices, now, go }: ViewProps) {
                 </span>
               </button>
             ))}
-            {!changes.length && (
+            {comparison && <p className={s.empty}>{comparison}</p>}
+            {!comparison && !changes.length && (
               <p className={s.empty}>
                 {incomplete ? '현재 확인된 정정이 없습니다.' : '공고에 정정 내역이 없습니다.'}
               </p>

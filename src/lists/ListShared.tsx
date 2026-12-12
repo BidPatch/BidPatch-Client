@@ -10,9 +10,8 @@ import {
 import type { LucideIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { dateText } from '../data'
-import type { Notice } from '../model'
 import { dueState } from './listModel'
-import type { Tone } from './listModel'
+import type { DeadlineInfo, Tone } from './listModel'
 import styles from './Lists.module.css'
 
 export interface FilterOption {
@@ -201,7 +200,7 @@ export function EmptyState({
   )
 }
 
-export function Deadline({ notice, now }: { notice: Notice; now: string }) {
+export function Deadline({ notice, now }: { notice: DeadlineInfo; now: string }) {
   const due = dueState(notice, now)
   return (
     <div className={styles.deadline}>

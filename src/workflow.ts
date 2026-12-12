@@ -12,10 +12,14 @@ export function parseRoute(hash: string): Route {
       page,
       id,
       itemId,
+      ...(params.get('versionId') && { versionId: params.get('versionId')! }),
+      ...(params.get('reviewId') && { reviewId: params.get('reviewId')! }),
       tab: tab === 'changes' || tab === 'documents' || tab === 'submission' ? tab : 'checklist',
     }
   }
   if (page === 'notices' || page === 'changes' || page === 'tasks' || page === 'documents') {
+    const importId = params.get('importId')
+    if (page === 'notices' && importId) return { page, filter: 'import', importId }
     return { page, filter: params.get('filter') ?? undefined }
   }
   return { page: 'home' }
@@ -29,7 +33,7 @@ export function hrefFor({ page, ...options }: Route) {
 
 export function currentDocs(docs: Doc[]) {
   const replaced = new Set(docs.map((d) => d.replacesDocumentId))
-  return docs.filter((d) => !replaced.has(d.id))
+  return docs.filter((d) => d.current !== false && !replaced.has(d.id))
 }
 
 // A scripted demonstration. No file bytes are read or sent to an analysis service.
@@ -91,15 +95,29 @@ export function finishReview(notice: Notice): Notice {
   const docs = currentDocs(notice.documents)
   return {
     ...notice,
-    phase: 'READY',
-    items: (initial ?? notice).items.map((item) => simulate(item, docs)),
+    phase: docs.length ? 'READY' : 'NO_UPLOADS',
+    items: (initial ?? notice).items.map((item) => ({
+      ...simulate(item, docs),
+      unreviewed: !docs.length,
+    })),
   }
 }
 
 export function setSubmission(n: Notice, code: string, submitted: boolean): Notice {
-  if (n.revision === null || n.phase !== 'READY') return n
+  if (n.historical || n.revision === null || (n.checklistStatus ?? n.phase) !== 'READY') return n
   return {
     ...n,
-    units: n.units.map((u) => (u.code === code ? { ...u, markedAt: submitted ? demoNow : null } : u)),
+    units: n.units.map((u) =>
+      u.code === code ? { ...u, markedAt: submitted ? (u.markedAt ?? demoNow) : null } : u,
+    ),
   }
+}
+
+export function replaceDocument(docs: Doc[], next: Doc) {
+  return [next, ...docs.map((d) => (d.id === next.replacesDocumentId ? { ...d, current: false } : d))]
+}
+
+export function deleteDocument(docs: Doc[], id: string) {
+  const current = new Set(currentDocs(docs))
+  return docs.filter((d) => d.id !== id).map((d) => (current.has(d) ? d : { ...d, current: false }))
 }

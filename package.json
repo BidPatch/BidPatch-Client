@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "test:api": "playwright test --config playwright.api.config.mjs",
     "test:e2e": "playwright test",
     "screenshots": "playwright test --grep screenshots"
   },

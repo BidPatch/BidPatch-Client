@@ -414,3 +414,18 @@ button:disabled {
     animation-duration: 0s !important;
   }
 }
+.bp-message {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 20px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 16px;
+  color: #525465;
+  font-size: 14px;
+}
+.bp-message[role=alert] { background: #fff3eb; color: #853912; }
+.bp-message button { color: #5942bb; font-weight: 650; }
