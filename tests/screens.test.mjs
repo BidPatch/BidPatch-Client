@@ -7,7 +7,7 @@ import { demoNow, initialNotices } from '../src/data.ts'
 
 const server = await createServer({
   cacheDir: 'node_modules/.vite-render-tests',
-  server: { middlewareMode: true, hmr: false, watch: null },
+  server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   optimizeDeps: { noDiscovery: true },
   appType: 'custom',
 })
@@ -51,4 +51,25 @@ test('detail tabs render on valid, unavailable and pending notice data', async (
       if (notice === current && tab === 'documents') assert.match(html, /실적증명서.pdf/)
     }
   }
+})
+
+test('connected review demo exposes server sample actions without a file picker', async () => {
+  const details = await load('detail/NoticeDetail')
+  const notice = {
+    ...initialNotices[0],
+    phase: 'FAILED',
+    failure: '예제 파일을 읽지 못했습니다. 서류를 다시 업로드해 주세요.',
+  }
+  const html = render(details, {
+    route: { page: 'detail', id: notice.id, tab: 'documents' },
+    notice,
+    demoReview: { busy: false, error: '', start: () => {} },
+    upload: () => {},
+    mark: () => {},
+    remove: () => {},
+  })
+  assert.match(html, /예제 서류 검토/)
+  assert.match(html, /읽을 수 없는 서류 검토/)
+  assert.match(html, /서류를 다시 업로드/)
+  assert.doesNotMatch(html, /type="file"/)
 })

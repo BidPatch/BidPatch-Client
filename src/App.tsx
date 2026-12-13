@@ -21,6 +21,8 @@ import {
 } from 'lucide-react'
 import Dashboard from './dashboard/Dashboard'
 import { live } from './api/client'
+import { reviewDemoBase, reviewDemoNoticeId } from './api/reviewDemo'
+import { useReviewDemo } from './api/useReviewDemo'
 import { saveFile, useServer } from './api/useServer'
 import type { Session } from './api/types'
 import { createDemo, completeDemo, demoSelection } from './demo'
@@ -161,14 +163,23 @@ function Dialog({
         {kind === 'help' && !live && (
           <>
             <p>데모 기준일은 2026년 12월 12일입니다. 공고와 검토 결과는 시연용입니다.</p>
-            <p>
-              ‘통합 업무 시스템 개선 용역’의 정정 전후를 비교한 뒤 검토 서류에서 ‘예시 실적증명서 선택’과
-              ‘추가하고 재검토’를 눌러 보세요. 모의 검토가 끝나면 홈의 할 일이 줄어듭니다.
-            </p>
-            <p>
-              파일은 현재 탭의 메모리에만 보관합니다. 실제 문서 분석이나 나라장터 제출은 이루어지지
-              않습니다. 민감한 실문서 대신 예시 파일을 사용하세요.
-            </p>
+            {reviewDemoBase ? (
+              <p>
+                ‘통합 업무 시스템 개선 용역’의 체크리스트에서 ‘예제 서류 검토’를 누르면 Spring에 저장된
+                검토 결과를 확인할 수 있어요. 서버에 준비한 예제 파일만 사용합니다.
+              </p>
+            ) : (
+              <>
+                <p>
+                  ‘통합 업무 시스템 개선 용역’의 정정 전후를 비교한 뒤 검토 서류에서 ‘예시 실적증명서
+                  선택’과 ‘추가하고 재검토’를 눌러 보세요. 모의 검토가 끝나면 홈의 할 일이 줄어듭니다.
+                </p>
+                <p>
+                  파일은 현재 탭의 메모리에만 보관합니다. 실제 문서 분석이나 나라장터 제출은 이루어지지
+                  않습니다. 민감한 실문서 대신 예시 파일을 사용하세요.
+                </p>
+              </>
+            )}
             <button
               className="bp-primary"
               onClick={() => go({ page: 'detail', id: 'system', tab: 'changes' })}
@@ -203,7 +214,21 @@ function Workspace({
   const [route, setRoute] = useState<Route>(() => parseRoute(location.hash))
   const [demo, setNotices] = useState<Notice[]>(() => (live ? [] : createDemo()))
   const server = useServer(session, route, endSession)
-  const notices = live ? server.notices : demo
+  const reviewDemo = useReviewDemo()
+  const notices = live
+    ? server.notices
+    : demo.map((n): Notice => {
+        if (!reviewDemoBase || n.id !== reviewDemoNoticeId) return n
+        if (reviewDemo.snapshot) return { ...n, ...reviewDemo.snapshot, history: [] }
+        return {
+          ...n,
+          phase: reviewDemo.busy ? 'QUEUED' : 'NO_UPLOADS',
+          documents: [],
+          history: [],
+          reviewDocumentIds: [],
+          items: n.items.map((item) => ({ ...item, unreviewed: true })),
+        }
+      })
   const [overlay, show] = useState<Overlay>()
   const [menu, setMenu] = useState(false)
   const [compact, setCompact] = useState(false)
@@ -214,7 +239,15 @@ function Workspace({
   const current = notices.find((n) => n.id === route.id)
   const selected = live
     ? server.selected
-    : current && demoSelection(current, route.versionId, route.reviewId)
+    : current &&
+      demoSelection(
+        demo.find((n) => n.id === current.id) ?? current,
+        route.versionId,
+        route.reviewId,
+        current,
+      )
+  const connectedReviewDemo =
+    !!reviewDemoBase && selected?.id === reviewDemoNoticeId && !selected.historical
   const title = navigation.find((n) => n.page === route.page)?.title ?? selected?.title ?? '공고 상세'
   useEffect(() => {
     const jobs = timers.current
@@ -297,7 +330,7 @@ function Workspace({
     setToast('모의 검토 중 · 파일은 외부로 전송되지 않습니다.')
   }
   function upload(file: File, replacesDocumentId?: string) {
-    if (!selected || selected.historical) return
+    if (!selected || selected.historical || connectedReviewDemo) return
     if (
       replacesDocumentId &&
       !currentDocs(selected.documents).some((d) => d.id === replacesDocumentId)
@@ -324,7 +357,7 @@ function Workspace({
     review(selected, replaceDocument(selected.documents, next))
   }
   function remove(id: string) {
-    if (!selected || selected.historical) return
+    if (!selected || selected.historical || connectedReviewDemo) return
     if (live)
       return void server.mutate(selected.id, async () => {
         await server.client.remove(selected.id, id)
@@ -551,6 +584,18 @@ function Workspace({
               key={JSON.stringify([selected.id, selected.versionId, selected.reviewId])}
               {...view}
               notice={selected}
+              demoReview={
+                connectedReviewDemo
+                  ? {
+                      busy: reviewDemo.busy,
+                      error: reviewDemo.error,
+                      start: (scenario) => {
+                        reviewDemo.start(scenario)
+                        go({ page: 'detail', id: selected.id, tab: 'checklist' })
+                      },
+                    }
+                  : undefined
+              }
               busy={live && server.busy}
               untrack={untrack}
               selectVersion={(id, reviewId) =>

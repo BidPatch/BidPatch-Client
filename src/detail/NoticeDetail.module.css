@@ -47,6 +47,9 @@
 .activeTab:after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; border-radius: 3px 3px 0 0; background: var(--purple, #7057de); }
 .activeTab > span { color: var(--purple, #7057de); background: var(--lavender, #eeeafe); }
 .tabPanel { min-width: 0; outline: none; }
+.demoReview { margin-bottom: 16px; }
+.demoReview > .controls { padding: 0 20px 16px; }
+.demoReview > .uploadError { margin: 0 20px 16px; }
 .contentGrid { display: grid; grid-template-columns: minmax(0, 1fr) 268px; gap: 20px; align-items: start; }
 .cardHeading { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 23px 24px 20px; }
 .cardHeading > div { min-width: 0; }
@@ -96,6 +99,7 @@
 .relatedChange { display: inline-flex; align-items: center; gap: 6px; color: #7057de; font-size: 12px; line-height: 1.6; margin-top: 14px; }
 .relatedChange:hover { color: var(--purple, #7057de); }
 .aside { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.aside[hidden] { display: none; }
 .summaryCard { padding: 21px; }
 .asideHeading { display: flex; align-items: center; gap: 9px; }
 .asideHeading h2 { font-size: 15px; font-weight: 650; }

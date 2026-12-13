@@ -279,7 +279,10 @@ function Checklist({
   route,
   go,
   openEvidence,
-}: Pick<DetailProps, 'notice' | 'route' | 'go'> & { openEvidence: (evidence: Evidence) => void }) {
+  demoReview,
+}: Pick<DetailProps, 'notice' | 'route' | 'go' | 'demoReview'> & {
+  openEvidence: (evidence: Evidence) => void
+}) {
   const [filter, setFilter] = useState<'all' | Status>('all')
   const firstItem = notice.items.find((item) => item.status !== 'MET') ?? notice.items[0]
   const [expandedId, setExpandedId] = useState<string | undefined>(route.itemId ?? firstItem?.id)
@@ -433,7 +436,7 @@ function Checklist({
                               />
                             )}
                           </div>
-                          {reviewed && (
+                          {reviewed && item.nextAction && (
                             <div className={styles.nextAction}>
                               <span className={styles.nextActionIcon}>
                                 {item.status === 'MET' ? (
@@ -459,7 +462,7 @@ function Checklist({
                                   }
                                 >
                                   <FilePlus2 size={15} aria-hidden="true" />
-                                  서류 보완
+                                  {demoReview ? '예제 서류 보기' : '서류 보완'}
                                   <ArrowRight size={14} aria-hidden="true" />
                                 </button>
                               )}
@@ -856,6 +859,7 @@ function DocumentRow({
   replace,
   go,
   openEvidence,
+  readOnly,
 }: {
   download?: DetailProps['download']
   live?: boolean
@@ -866,6 +870,7 @@ function DocumentRow({
   replace: (doc: Doc) => void
   go: DetailProps['go']
   openEvidence: (evidence: Evidence) => void
+  readOnly?: boolean
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const linkedItems =
@@ -910,7 +915,7 @@ function DocumentRow({
       </div>
       <div className={styles.documentActions}>
         <DownloadFile doc={doc} live={live} download={download} />
-        {!notice.historical &&
+        {!notice.historical && !readOnly &&
           (confirmDelete ? (
             <div className={styles.deleteConfirm}>
               <span>
@@ -959,6 +964,7 @@ function DocumentRow({
 function Documents({
   live,
   busy,
+  demoReview,
   download,
   notice,
   route,
@@ -966,7 +972,10 @@ function Documents({
   remove,
   go,
   openEvidence,
-}: Pick<DetailProps, 'notice' | 'route' | 'upload' | 'remove' | 'go' | 'download' | 'busy' | 'live'> & {
+}: Pick<
+  DetailProps,
+  'notice' | 'route' | 'upload' | 'remove' | 'go' | 'download' | 'busy' | 'live' | 'demoReview'
+> & {
   openEvidence: (evidence: Evidence) => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
@@ -1044,7 +1053,7 @@ function Documents({
   return (
     <div className={styles.contentGrid}>
       <div className={styles.documentMain}>
-        {!notice.historical && item && (
+        {!demoReview && !notice.historical && item && (
           <section className={styles.contextBanner}>
             <span className={styles.contextIcon}>
               <FilePlus2 size={20} />
@@ -1052,7 +1061,7 @@ function Documents({
             <div>
               <span>이 요건을 보완하고 있어요</span>
               <h3>{item.title}</h3>
-              <p>{item.nextAction}</p>
+              {item.nextAction && <p>{item.nextAction}</p>}
             </div>
             <button
               className={styles.iconButton}
@@ -1063,7 +1072,7 @@ function Documents({
             </button>
           </section>
         )}
-        {!notice.historical && (
+        {!demoReview && !notice.historical && (
           <section className={styles.card} aria-labelledby="upload-heading" ref={uploadRef}>
             <div className={styles.cardHeading}>
               <div>
@@ -1293,12 +1302,13 @@ function Documents({
                     replace={replace}
                     go={go}
                     openEvidence={openEvidence}
+                    readOnly={!!demoReview}
                   />
                 ))}
             </div>
           ) : (
             <EmptyState icon={FolderOpen} title="아직 추가한 서류가 없어요">
-              {!notice.historical && (
+              {!demoReview && !notice.historical && (
                 <>
                   <p>필요한 증빙을 하나씩 추가해 검토를 시작하세요.</p>
                   <button className={styles.textButton} onClick={() => inputRef.current?.click()}>
@@ -1333,7 +1343,7 @@ function Documents({
           )}
         </section>
       </div>
-      <aside className={styles.aside}>
+      <aside className={styles.aside} hidden={!!demoReview}>
         <section className={`${styles.card} ${styles.summaryCard}`}>
           <div className={styles.asideHeading}>
             <span className={styles.purpleIcon}>
@@ -1673,7 +1683,7 @@ function NoticeControls({ notice, attachment, selectVersion, untrack, busy }: De
 }
 
 function DetailContent(props: DetailProps) {
-  const { notice, route, go, now } = props
+  const { notice, route, go, now, demoReview } = props
   const tab = route.tab ?? 'checklist'
   const [evidence, setEvidence] = useState<Evidence | null>(null)
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
@@ -1693,8 +1703,10 @@ function DetailContent(props: DetailProps) {
   const phaseContent =
     notice.phase === 'NO_UPLOADS'
       ? {
-          title: '검토할 서류가 없어요',
-          text: '검토 서류 탭에서 증빙 파일을 추가하면 서류 검토가 시작됩니다.',
+          title: demoReview ? '예제 서류를 검토할 수 있어요' : '검토할 서류가 없어요',
+          text: demoReview
+            ? '예제 서류 검토를 누르면 결과와 근거를 확인할 수 있습니다.'
+            : '검토 서류 탭에서 증빙 파일을 추가하면 서류 검토가 시작됩니다.',
           icon: FilePlus2,
         }
       : notice.phase === 'WAITING_FOR_CHECKLIST'
@@ -1886,12 +1898,51 @@ function DetailContent(props: DetailProps) {
         tabIndex={0}
         className={styles.tabPanel}
       >
+        {demoReview && (tab === 'checklist' || tab === 'documents') && (
+          <section
+            className={`${styles.card} ${styles.demoReview}`}
+            aria-labelledby="demo-review-heading"
+          >
+            <div className={styles.cardHeading}>
+              <div>
+                <h2 id="demo-review-heading">예제 서류로 검토 시연</h2>
+                <p>서버에 준비한 예제 파일로 검토하고, Spring에 저장된 결과를 불러옵니다.</p>
+              </div>
+            </div>
+            <div className={styles.controls}>
+              <button
+                className={styles.primaryButton}
+                onClick={() => demoReview.start('example')}
+                disabled={demoReview.busy}
+              >
+                예제 서류 검토
+              </button>
+              <button
+                className={styles.quietButton}
+                onClick={() => demoReview.start('unreadable')}
+                disabled={demoReview.busy}
+              >
+                읽을 수 없는 서류 검토
+              </button>
+            </div>
+            {demoReview.error && (
+              <p className={styles.uploadError} role="alert">
+                {demoReview.error}
+              </p>
+            )}
+          </section>
+        )}
         {tab === 'checklist' && (
           <Checklist
-            key={route.itemId ?? 'all'}
+            key={
+              demoReview
+                ? `${route.itemId ?? 'all'}:${notice.items[0]?.id ?? ''}`
+                : (route.itemId ?? 'all')
+            }
             notice={notice}
             route={route}
             go={go}
+            demoReview={demoReview}
             openEvidence={setEvidence}
           />
         )}

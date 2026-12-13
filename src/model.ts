@@ -1,4 +1,11 @@
-import type { ImportResult, Requirement, ReviewRun, Version, Attachment } from './api/types.ts'
+import type {
+  Attachment,
+  ImportResult,
+  Requirement,
+  ReviewDemoScenario,
+  ReviewRun,
+  Version,
+} from './api/types.ts'
 export type Page = 'home' | 'notices' | 'changes' | 'tasks' | 'documents' | 'detail'
 export type Tab = 'checklist' | 'changes' | 'documents' | 'submission'
 export interface Route {
@@ -35,7 +42,7 @@ export interface Item {
   title: string
   status: Status
   reason: string
-  nextAction: string
+  nextAction: string | null
   unreviewed?: boolean
   requirement?: Requirement
   noticeEvidenceList?: Evidence[]
@@ -111,6 +118,7 @@ export interface ViewProps {
 }
 export interface DetailProps extends ViewProps {
   notice: Notice
+  demoReview?: { busy: boolean; error: string; start: (scenario: ReviewDemoScenario) => void }
   busy?: boolean
   untrack?: () => void
   download?: (doc: Doc) => void

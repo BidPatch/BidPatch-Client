@@ -59,8 +59,13 @@ export function completeDemo(n: DemoNotice): DemoNotice {
   }
 }
 
-export function demoSelection(n: DemoNotice, versionId?: string, reviewId?: string): Notice | undefined {
-  if ((!versionId || n.versionId === versionId) && !reviewId) return n
+export function demoSelection(
+  n: DemoNotice,
+  versionId?: string,
+  reviewId?: string,
+  current: Notice = n,
+): Notice | undefined {
+  if ((!versionId || n.versionId === versionId) && !reviewId) return current
   const v = n.versions?.find((entry) => entry.id === (versionId ?? n.versionId))
   if (!v) return
   if (reviewId) {

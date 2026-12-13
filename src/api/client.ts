@@ -6,6 +6,8 @@ import type {
   ImportResult,
   Page,
   Review,
+  ReviewDemoResponse,
+  ReviewDemoScenario,
   Session,
   Submission,
   Submissions,
@@ -114,10 +116,15 @@ export function createClient(base: string, token?: string, signal?: AbortSignal,
     try {
       return (await response.json()) as T
     } catch {
-      throw new ApiError(502)
+      throw new ApiError(502, 'INVALID_RESPONSE')
     }
   }
   return {
+    demoReview: (scenario: ReviewDemoScenario, start = false, retryAttemptId?: string) =>
+      request<ReviewDemoResponse>(
+        '/demo/reviews/' + segment(scenario) + (start ? query({ retryAttemptId }) : ''),
+        start ? { method: 'POST' } : {},
+      ),
     signup: (name: string, email: string, password: string) =>
       request<{ user: User }>('/auth/signup', json({ name, email, password })),
     login: async (email: string, password: string) => {

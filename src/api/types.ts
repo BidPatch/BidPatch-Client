@@ -99,7 +99,7 @@ export interface ReviewItem {
   checklistItemId: string
   status: 'SATISFIED' | 'NEEDS_UPDATE' | 'MISSING' | 'CHECK'
   reason: string
-  nextAction: string
+  nextAction: string | null
   noticeEvidence: NoticeProof[]
   documentEvidence: FileProof[]
 }
@@ -122,6 +122,14 @@ export interface Review {
   history: ReviewRun[]
   nextCursor: string | null
   failure: Failure | null
+}
+export type ReviewDemoScenario = 'example' | 'unreadable'
+export interface ReviewDemoResponse {
+  started: boolean
+  retryAttemptId?: string | null
+  checklist: Checklist
+  documents: DocumentDto[]
+  review: Review
 }
 export interface Comparison {
   changeId: string

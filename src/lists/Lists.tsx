@@ -702,10 +702,12 @@ function TaskRows({ rows, go, now }: { rows: TaskRow[]; go: ViewProps['go']; now
               {item.title}
             </DetailButton>
             <p className={styles.taskReason}>{item.reason}</p>
-            <div className={styles.nextAction}>
-              <span>다음 행동</span>
-              <p>{item.nextAction}</p>
-            </div>
+            {item.nextAction && (
+              <div className={styles.nextAction}>
+                <span>다음 행동</span>
+                <p>{item.nextAction}</p>
+              </div>
+            )}
             <button
               type="button"
               className={styles.noticeReference}

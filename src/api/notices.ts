@@ -113,7 +113,7 @@ export function mergeItems(
               ? finding.status
               : 'CHECK',
         reason: finding?.reason ?? '이 요건에 대한 검토 결과가 없습니다.',
-        nextAction: finding?.nextAction ?? '제출 요건 확인',
+        nextAction: finding ? (finding.nextAction ?? null) : '제출 요건 확인',
         noticeEvidence: noticeEvidenceList[0] ?? emptyEvidence,
         documentEvidence: documentEvidenceList[0],
         noticeEvidenceList,
