@@ -48,6 +48,9 @@ const checklist = {
 async function mock(page) {
   const state = {
     expired: false,
+    signedIn: false,
+    rejectRefresh: false,
+    refreshes: 0,
     posted: [],
     marked: false,
     docs: [],
@@ -71,18 +74,35 @@ async function mock(page) {
     }
     if (p === '/auth/login') {
       expect(req.postDataJSON()).toEqual({ email: user.email, password: 'test-abcdef' })
+      expect(req.headers()['x-bidpatch-client']).toBe('web')
+      state.signedIn = true
       return json({
         user,
         accessToken: 'fixture-only',
         expiresAt: new Date(Date.now() + 600000).toISOString(),
       })
     }
-    expect(req.headers().authorization).toBe('Bearer fixture-only')
-    if (state.expired) return json({ code: 'TOKEN_EXPIRED' }, 401)
+    if (p === '/auth/refresh') {
+      expect(req.headers()['x-bidpatch-client']).toBe('web')
+      expect(req.headers().authorization).toBeUndefined()
+      if (!state.signedIn || state.rejectRefresh) return json({ code: 'AUTH_REQUIRED' }, 401)
+      state.refreshes++
+      state.expired = false
+      return json({
+        user,
+        accessToken: 'fixture-refreshed',
+        expiresAt: new Date(Date.now() + 600000).toISOString(),
+      })
+    }
     if (p === '/auth/logout') {
+      expect(req.headers()['x-bidpatch-client']).toBe('web')
+      expect(req.headers().authorization).toBeUndefined()
       state.loggedOut = true
+      state.signedIn = false
       return done()
     }
+    expect(req.headers().authorization).toMatch(/^Bearer fixture-(only|refreshed)$/)
+    if (state.expired) return json({ code: 'AUTH_REQUIRED' }, 401)
     if (p === '/users/me') return json({ user })
     if (p === '/tracked-notice-imports/imp')
       return json({
@@ -291,7 +311,25 @@ test('확장 프로그램 가져오기 결과와 세션 만료', async ({ page }
   await expect(page.getByText('종료로 제외')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
   state.expired = true
+  state.rejectRefresh = true
   await btn(page, '새로고침').click()
   await expect(page.getByText(/로그인이 만료되었습니다/)).toBeVisible()
   await expect(page.getByText('검증용 용역')).toHaveCount(0)
+})
+
+
+test('만료 토큰을 갱신하고 새로고침 후에 로그인 세션을 복원한다', async ({ page }) => {
+  const state = await mock(page)
+  await page.goto('./#/notices')
+  await signIn(page)
+  await expect(page.getByText('검증용 용역')).toBeVisible()
+  state.expired = true
+  await btn(page, '새로고침').click()
+  await expect.poll(() => state.refreshes).toBe(1)
+  await expect(page.getByText('검증용 용역')).toBeVisible()
+
+  await page.reload()
+  await expect(page.getByText('검증용 용역')).toBeVisible()
+  expect(state.refreshes).toBe(2)
+  await expect(btn(page, '로그인')).toHaveCount(0)
 })
