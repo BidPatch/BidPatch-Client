@@ -49,6 +49,7 @@ async function mock(page) {
   const state = {
     expired: false,
     signedIn: false,
+    signupRequests: 0,
     rejectRefresh: false,
     refreshes: 0,
     posted: [],
@@ -69,11 +70,12 @@ async function mock(page) {
     const id = url.searchParams.get('noticeVersionId') || 'nv2'
     const past = id === 'nv1'
     if (p === '/auth/signup') {
-      expect(req.postDataJSON()).toEqual({ name: user.name, email: user.email, password: 'test-abcdef' })
+      state.signupRequests++
+      expect(req.postDataJSON()).toEqual({ name: user.name, email: user.email, password: 'test-abc' })
       return json({ user }, 201)
     }
     if (p === '/auth/login') {
-      expect(req.postDataJSON()).toEqual({ email: user.email, password: 'test-abcdef' })
+      expect(req.postDataJSON()).toEqual({ email: user.email, password: 'test-abc' })
       expect(req.headers()['x-bidpatch-client']).toBe('web')
       state.signedIn = true
       return json({
@@ -244,7 +246,7 @@ async function mock(page) {
 }
 async function signIn(page) {
   await page.getByLabel('이메일').fill(user.email)
-  await page.getByLabel('비밀번호').fill('test-abcdef')
+  await page.getByLabel('비밀번호').fill('test-abc')
   await btn(page, '로그인').click()
 }
 test('인증, 업로드 재시도, 검토 갱신과 이력, 차수별 제출 표시 및 삭제', async ({ page }) => {
@@ -253,9 +255,15 @@ test('인증, 업로드 재시도, 검토 갱신과 이력, 차수별 제출 표
   await btn(page, '회원가입').click()
   await page.getByLabel('이름').fill(user.name)
   await page.getByLabel('이메일').fill(user.email)
-  await page.getByLabel('비밀번호').fill('test-abcdef')
+  await expect(page.getByText('비밀번호는 8자 이상 128자 이하로 입력해 주세요.')).toBeVisible()
+  await page.getByLabel('비밀번호').fill('test-ab')
+  await btn(page, '회원가입').click()
+  await expect(page.getByRole('alert')).toHaveText('비밀번호를 8자 이상 128자 이하로 입력해 주세요.')
+  expect(state.signupRequests).toBe(0)
+  await page.getByLabel('비밀번호').fill('test-abc')
   await btn(page, '회원가입').click()
   await expect(page.getByRole('status')).toContainText('가입했어요')
+  expect(state.signupRequests).toBe(1)
   await signIn(page)
   await expect(page.getByText('검토할 서류가 없어요')).toBeVisible()
   await expect(page.getByText('전자우편')).toBeVisible()
