@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Notice, Route } from '../model'
 import type { Session } from './types'
-import { api, ApiError, baseUrl, createClient, type Client, webSessionEnabled } from './client'
+import { ApiError, baseUrl, createClient, type Client } from './client'
 import { inProgress, loadNotice, summary } from './notices'
 
 const message = (error: unknown) =>
@@ -34,10 +34,11 @@ export function useServer(
           endSession('로그인이 만료되었습니다. 다시 로그인해 주세요.')
         }
       },
-      webSessionEnabled && session
+      session
         ? async () => {
-            const refreshed = await api.refresh()
-            if (refreshed.user.id !== session.user.id) throw new ApiError(401)
+            const refreshed = await createClient(baseUrl, undefined, lifetime.signal).refresh(
+              session.refreshToken,
+            )
             return refreshed.accessToken
           }
         : undefined,
@@ -69,23 +70,14 @@ export function useServer(
 
   useEffect(() => {
     if (!session) return
-    const tick = () => {
-      if (!webSessionEnabled && Date.parse(session.expiresAt) <= Date.now()) {
-        lifetime.abort()
-        endSession('로그인이 만료되었습니다. 다시 로그인해 주세요.')
-      } else setNow(new Date().toISOString())
-    }
+    const tick = () => setNow(new Date().toISOString())
     const clock = setInterval(tick, 30000)
-    const expiry = webSessionEnabled
-      ? undefined
-      : setTimeout(tick, Math.min(2147483647, Math.max(0, Date.parse(session.expiresAt) - Date.now())))
     window.addEventListener('focus', tick)
     return () => {
       clearInterval(clock)
-      clearTimeout(expiry)
       window.removeEventListener('focus', tick)
     }
-  }, [session, endSession, lifetime])
+  }, [session])
 
   useEffect(() => {
     if (!session) return
@@ -248,7 +240,7 @@ export function useServer(
     lock.current = true
     setBusy(true)
     try {
-      await createClient(baseUrl, session?.accessToken).logout()
+      await client.logout()
       lifetime.abort()
       endSession('')
     } catch (err) {

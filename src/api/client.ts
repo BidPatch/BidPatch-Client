@@ -1,9 +1,11 @@
 import type {
+  AccessTokenResponse,
   Candidate,
   Checklist,
   Comparison,
   DocumentDto,
   ImportResult,
+  LoginResponse,
   Page,
   Review,
   Session,
@@ -16,17 +18,12 @@ import type {
 
 export const baseUrl = import.meta.env?.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') ?? ''
 export const live = Boolean(baseUrl)
-export const webSessionEnabled =
-  live && typeof location !== 'undefined' && new URL(baseUrl, location.href).origin === location.origin
 
-function webOperation<T>(run: () => Promise<T>) {
-  return navigator.locks ? navigator.locks.request('bidpatch-web-auth', run) : run()
-}
-
-function checkSession(session: Session) {
-  if (!session?.user?.id || !session.accessToken || !(Date.parse(session.expiresAt) > Date.now()))
+function checkAccessToken<T extends AccessTokenResponse>(response: T): T {
+  if (!response?.accessToken || !(Date.parse(response.expiresAt) > Date.now())) {
     throw new ApiError(502)
-  return session
+  }
+  return response
 }
 
 const errors: Record<string, string> = {
@@ -107,15 +104,13 @@ export function createClient(
     route: string,
     init: RequestInit = {},
     binary = false,
-    cookie = false,
     retried = false,
   ): Promise<T> {
     if (!base) throw new ApiError(0)
     const headers = new Headers(init.headers)
     headers.set('Accept', binary ? '*/*' : 'application/json')
     const requestToken = activeToken
-    if (cookie) headers.set('X-BidPatch-Client', 'web')
-    else if (requestToken) headers.set('Authorization', 'Bearer ' + requestToken)
+    if (requestToken) headers.set('Authorization', 'Bearer ' + requestToken)
     if (typeof init.body === 'string') headers.set('Content-Type', 'application/json')
     const timeout = AbortSignal.timeout(binary || init.body instanceof FormData ? 90000 : 20000)
     const options = { ...init, headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }
@@ -124,7 +119,7 @@ export function createClient(
       response = await fetch(base + route, {
         ...options,
         cache: 'no-store',
-        credentials: cookie ? 'same-origin' : 'omit',
+        credentials: 'omit',
         redirect: 'error',
       })
     } catch {
@@ -133,7 +128,7 @@ export function createClient(
     if (!response.ok) {
       const body = await response.json().catch(() => null)
       const code = body?.error?.code ?? body?.code
-      if (response.status === 401 && requestToken && !cookie && !signal?.aborted) {
+      if (response.status === 401 && requestToken && !signal?.aborted) {
         if (renew && code === 'AUTH_REQUIRED' && !retried) {
           try {
             if (requestToken === activeToken) {
@@ -142,7 +137,7 @@ export function createClient(
               })
               activeToken = await renewal
             }
-            return request<T>(route, init, binary, false, true)
+            return request<T>(route, init, binary, true)
           } catch (error) {
             if (error instanceof ApiError && error.status === 401) expire?.()
             throw error
@@ -166,18 +161,19 @@ export function createClient(
   return {
     signup: (name: string, email: string, password: string) =>
       request<{ user: User }>('/auth/signup', json({ name, email, password })),
-    login: async (email: string, password: string) => {
-      const login = () =>
-        request<Session>('/auth/login', json({ email, password }), false, webSessionEnabled).then(checkSession)
-      return webSessionEnabled ? webOperation(login) : login()
+    login: async (email: string, password: string): Promise<Session> => {
+      const tokens = checkAccessToken(
+        await request<LoginResponse>('/auth/login', json({ email, password })),
+      )
+      if (!tokens.refreshToken) throw new ApiError(502)
+      const { user } = await createClient(base, tokens.accessToken, signal).me()
+      if (!user?.id) throw new ApiError(502)
+      return { ...tokens, user }
     },
-    refresh: () =>
-      webOperation(() => request<Session>('/auth/refresh', { method: 'POST' }, false, true)).then(checkSession),
+    refresh: (refreshToken: string) =>
+      request<AccessTokenResponse>('/auth/refresh', json({ refreshToken })).then(checkAccessToken),
     me: () => request<{ user: User }>('/users/me'),
-    logout: () => {
-      const logout = () => request<void>('/auth/logout', { method: 'POST' }, false, webSessionEnabled)
-      return webSessionEnabled ? webOperation(logout) : logout()
-    },
+    logout: () => request<void>('/auth/logout', { method: 'POST' }),
     importNotices: (candidates: Candidate[], key: string) =>
       request<Pick<ImportResult, 'importId' | 'status'>>('/tracked-notice-imports', {
         ...json({ candidates }),
