@@ -184,6 +184,7 @@ span.muted:not(.badge) { background: transparent; font-size: 12px; }
 .empty > button { margin-top: 9px; }
 
 .importGuide { padding: 22px 24px 16px; border: 1px solid #e8e0fa; border-radius: 16px; background: #fcfbff; }
+.importFeedback { margin: 0 0 14px; color: #594370; font-size: 13px; line-height: 1.5; }
 .importHeading { display: flex; gap: 13px; align-items: center; }
 .importIcon { color: #9478cf; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: #eee7fa; flex-shrink: 0; }
 .importHeading > div { flex: 1; min-width: 0; }

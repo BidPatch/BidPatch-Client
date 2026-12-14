@@ -1,0 +1,11 @@
+{
+  "name": "bidpatch-extension",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:demo": "node scripts/build.mjs --demo",
+    "demo:api": "node scripts/demo-api.mjs",
+    "test": "node --test"
+  }
+}
