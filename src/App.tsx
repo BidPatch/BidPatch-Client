@@ -20,7 +20,7 @@ import {
   PanelLeftOpen,
 } from 'lucide-react'
 import Dashboard from './dashboard/Dashboard'
-import { live } from './api/client'
+import { api, ApiError, live, webSessionEnabled } from './api/client'
 import { saveFile, useServer } from './api/useServer'
 import type { Session } from './api/types'
 import { createDemo, completeDemo, demoSelection } from './demo'
@@ -185,10 +185,35 @@ function Dialog({
 export default function App() {
   const [session, setSession] = useState<Session>()
   const [message, setMessage] = useState('')
+  const [restoring, setRestoring] = useState(webSessionEnabled)
+  const restoration = useRef<Promise<Session>>(undefined)
+
+  useEffect(() => {
+    if (!webSessionEnabled) return
+    let active = true
+    restoration.current ??= api.refresh()
+    void restoration.current
+      .then((restored) => {
+        if (active) setSession(restored)
+      })
+      .catch((error) => {
+        if (active && !(error instanceof ApiError && error.status === 401)) {
+          setMessage('세션을 확인하지 못했습니다. 다시 로그인할 수 있습니다.')
+        }
+      })
+      .finally(() => {
+        if (active) setRestoring(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
   const endSession = useCallback((reason: string) => {
     setMessage(reason)
     setSession(undefined)
   }, [])
+  if (restoring) return <p role="status">로그인 상태를 확인하고 있어요.</p>
   if (live && !session) return <LoginGate message={message} onLogin={setSession} />
   return <Workspace session={session} endSession={endSession} />
 }
