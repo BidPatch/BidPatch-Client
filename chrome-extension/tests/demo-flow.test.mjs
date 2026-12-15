@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
-import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as pause } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { DEMO_ACCOUNT, DEMO_API_BASE_URL, DEMO_CANDIDATES } from '../extension/demo-data.mjs'
+import { build } from '../scripts/build.mjs'
 import { createImportService } from '../extension/import-service.mjs'
 import { createDemoApi } from '../scripts/demo-api.mjs'
 
@@ -36,11 +37,7 @@ test('demo popup registers the selected fixture and passes its result ID to the 
   const temp = await mkdtemp(join(tmpdir(), 'bidpatch-demo-test-'))
   context.after(() => rm(temp, { recursive: true, force: true }))
   const settings = { demo: true, apiBaseUrl: DEMO_API_BASE_URL, webBaseUrl: 'http://localhost:5173/' }
-  await Promise.all([
-    copyFile(new URL('../extension/popup.mjs', import.meta.url), join(temp, 'popup.mjs')),
-    copyFile(new URL('../extension/demo-data.mjs', import.meta.url), join(temp, 'demo-data.mjs')),
-    writeFile(join(temp, 'settings.mjs'), `export const SETTINGS = ${JSON.stringify(settings)}`),
-  ])
+  const folder = await build({ outputRoot: temp, env: {}, demo: true })
 
   const api = createDemoApi()
   const tabs = []
@@ -72,7 +69,7 @@ test('demo popup registers the selected fixture and passes its result ID to the 
   }
   context.after(() => { delete globalThis.document; delete globalThis.chrome })
 
-  await import(pathToFileURL(join(temp, 'popup.mjs')).href)
+  await import(pathToFileURL(join(temp, folder, 'popup.mjs')).href)
   await waitFor(() => field('demo-login').hidden === false && field('notice-list').children.length === DEMO_CANDIDATES.length)
   assert.equal(field('demo-banner').hidden, false)
   assert.equal(field('login-form').hidden, true)

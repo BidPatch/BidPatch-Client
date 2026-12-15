@@ -5,7 +5,11 @@ import { DEMO_API_BASE_URL } from '../extension/demo-data.mjs'
 import { SETTINGS } from '../extension/settings.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const commonAssets = ['background.mjs', 'import-service.mjs', 'popup.html', 'popup.css', 'popup.mjs']
+const commonAssets = [
+  'background.mjs', 'candidate-utils.mjs', 'notice-reader.mjs',
+  'import-service.mjs', 'import-api.mjs', 'import-session.mjs', 'import-storage.mjs', 'import-retry.mjs', 'import-errors.mjs',
+  'popup.html', 'popup.css', 'popup.mjs',
+]
 const localHosts = ['localhost', '127.0.0.1']
 
 function parseBase(value, name) {

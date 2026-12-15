@@ -1,3 +1,5 @@
+import { MAX_CANDIDATES, displayedCandidateKey, selectedCandidates } from './candidate-utils.mjs'
+import { activeTab, confirmCurrentSelection, readNoticeView } from './notice-reader.mjs'
 import { SETTINGS } from './settings.mjs'
 
 const elements = Object.fromEntries([
@@ -7,7 +9,6 @@ const elements = Object.fromEntries([
   'retry-items', 'retry', 'open-result',
 ].map((id) => [id, document.getElementById(id)]))
 const demo = SETTINGS.demo === true
-const maxCandidates = 100
 const requestedRetryId = new URLSearchParams(globalThis.location?.search).get('retryImportId')
 
 const noticeMessages = {
@@ -59,12 +60,12 @@ function renderControls() {
   elements['notice-fieldset'].disabled = !hasSession || reading || busy
   elements['read-again'].disabled = reading || busy
   elements['start-import'].disabled = !hasSession || !candidates.length || !selected.size ||
-    selected.size > maxCandidates || reading || busy || sending
+    selected.size > MAX_CANDIDATES || reading || busy || sending
   elements['start-import'].textContent = selected.size ? `공고 ${selected.size}건 가져오기` : '선택한 공고 가져오기'
   elements['selection-limit'].hidden = !candidates.length
-  elements['selection-limit'].textContent = selected.size === maxCandidates
-    ? `최대 ${maxCandidates}건을 선택했습니다. 다른 공고를 추가하려면 기존 선택을 해제해 주세요.`
-    : `한 번에 최대 ${maxCandidates}건을 선택할 수 있습니다.`
+  elements['selection-limit'].textContent = selected.size === MAX_CANDIDATES
+    ? `최대 ${MAX_CANDIDATES}건을 선택했습니다. 다른 공고를 추가하려면 기존 선택을 해제해 주세요.`
+    : `한 번에 최대 ${MAX_CANDIDATES}건을 선택할 수 있습니다.`
   elements['login-form'].querySelector('button').disabled = busy
   elements['demo-login'].disabled = busy
   elements.logout.disabled = busy || sending
@@ -289,52 +290,8 @@ async function retryImport() {
   renderState()
 }
 
-async function activeTab() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-  return tab
-}
-
-function matchesReadTab(tab, previous) {
-  return previous && tab?.id === previous.id && tab?.windowId === previous.windowId && tab?.url === previous.url &&
-    !tab.pendingUrl && tab.status !== 'loading'
-}
-
-function isG2bTab(tab) {
-  if (typeof tab?.id !== 'number' || typeof tab.url !== 'string') return false
-  return SETTINGS.allowedG2bOrigins.includes(new URL(tab.url).origin)
-}
-
-function candidateKey(candidate) {
-  return JSON.stringify([candidate.noticeNumber, candidate.officialRevision ?? null])
-}
-
 function candidateLabel(candidate) {
   return candidate.officialRevision ? `${candidate.noticeNumber} · 차수 ${candidate.officialRevision}` : candidate.noticeNumber
-}
-
-async function readTabNotices(tab, documentId) {
-  if (!isG2bTab(tab)) return { status: 'WRONG_PAGE', candidates: [], skipped: 0 }
-  const target = { tabId: tab.id, ...(documentId ? { documentIds: [documentId] } : {}) }
-  const frames = await chrome.scripting.executeScript({ target, files: ['read-bids.js'] })
-  const frame = frames.find((entry) => entry.frameId === 0)
-  const result = frame?.result
-  if (!result || !Object.hasOwn(noticeMessages, result.status)) throw new Error('Invalid reader response')
-  if (result.status === 'READY' && (!frame.documentId || !result.viewContext)) throw new Error('Missing document identity')
-  const unique = new Map()
-  for (const entry of result.candidates ?? []) {
-    if (typeof entry?.noticeNumber !== 'string' || !entry.noticeNumber) continue
-    const candidate = { noticeNumber: entry.noticeNumber.toUpperCase() }
-    if (typeof entry.officialRevision === 'string' && entry.officialRevision) candidate.officialRevision = entry.officialRevision
-    if (typeof entry.title === 'string' && entry.title) candidate.title = entry.title
-    unique.set(candidateKey(candidate), candidate)
-  }
-  return {
-    status: result.status,
-    candidates: [...unique.values()],
-    skipped: result.skipped,
-    documentId: frame.documentId,
-    viewContext: result.viewContext,
-  }
 }
 
 function noticeOption(candidate) {
@@ -343,7 +300,7 @@ function noticeOption(candidate) {
   label.className = 'notice-option'
   const checkbox = document.createElement('input')
   checkbox.type = 'checkbox'
-  const key = candidateKey(candidate)
+  const key = displayedCandidateKey(candidate)
   checkbox.dataset.key = key
   checkbox.dataset.number = candidate.noticeNumber
   checkbox.checked = selected.get(candidate.noticeNumber) === key
@@ -376,19 +333,6 @@ function showNotices(result, message = noticeMessages[result.status]) {
   renderControls()
 }
 
-function sameResultView(tab, result, previous) {
-  return result?.status === 'READY' && matchesReadTab(tab, previous) &&
-    result.documentId === previous.documentId && result.viewContext === previous.viewContext
-}
-
-async function isCurrentDocument(previous) {
-  const [frame] = await chrome.scripting.executeScript({
-    target: { tabId: previous.id, documentIds: [previous.documentId] },
-    func: () => document.visibilityState === 'visible',
-  })
-  return frame?.frameId === 0 && frame.documentId === previous.documentId && frame.result === true
-}
-
 async function scan() {
   if (reading || busy) return
   reading = true
@@ -401,19 +345,16 @@ async function scan() {
       showNotices({ status: 'READY', candidates: DEMO_CANDIDATES }, '가져오기를 시연할 예제 공고를 선택하세요.')
       return
     }
-    const tab = await activeTab()
-    const result = await readTabNotices(tab)
+    const { result, source, sameView } = await readNoticeView(previous)
+    readTab = source
     const before = selected.size
-    if (sameResultView(tab, result, previous)) {
-      const keys = new Set(result.candidates.map(candidateKey))
+    if (sameView) {
+      const keys = new Set(result.candidates.map(displayedCandidateKey))
       for (const [number, key] of selected) {
         if (!keys.has(key)) selected.delete(number)
       }
     } else {
       selected.clear()
-    }
-    if (result.status === 'READY') {
-      readTab = { id: tab.id, url: tab.url, windowId: tab.windowId, documentId: result.documentId, viewContext: result.viewContext }
     }
     const removed = before - selected.size
     showNotices(result, removed ? `${noticeMessages[result.status]} 다시 확인이 필요한 선택 ${removed}건을 해제했습니다.` : undefined)
@@ -426,33 +367,18 @@ async function scan() {
   }
 }
 
-async function confirmCurrentSelection(accepted) {
-  const previous = readTab
-  try {
-    if (matchesReadTab(await activeTab(), previous) && await isCurrentDocument(previous)) {
-      const tab = await activeTab()
-      if (matchesReadTab(tab, previous)) {
-        // Do not await more browser lookups after reading the actual rows.
-        const current = await readTabNotices(tab, previous.documentId)
-        const keys = new Set(current.candidates.map(candidateKey))
-        if (sameResultView(tab, current, previous) && accepted.every(candidate => keys.has(candidateKey(candidate)))) return true
-      }
-    }
-  } catch {
-    // A failed browser query cannot confirm the selection.
-  }
-  readTab = null
-  selected.clear()
-  showNotices({}, '현재 페이지가 바뀌었거나 다시 읽을 수 없습니다. 다시 읽기 후 공고를 선택해 주세요.')
-  return false
-}
-
 async function startImport() {
   const binding = selectionOwner
   if (!binding || !workerState?.session || binding.expectedUserId !== workerState.session.user.id ||
       binding.expectedSessionId !== workerState.session.sessionId) return
-  const accepted = candidates.filter((candidate) => selected.get(candidate.noticeNumber) === candidateKey(candidate))
-  if (!accepted.length || accepted.length > maxCandidates || (!demo && !(await confirmCurrentSelection(accepted)))) return
+  const accepted = selectedCandidates(candidates, selected)
+  if (!accepted.length || accepted.length > MAX_CANDIDATES) return
+  if (!demo && !(await confirmCurrentSelection(readTab, accepted))) {
+    readTab = null
+    selected.clear()
+    showNotices({}, '현재 페이지가 바뀌었거나 다시 읽을 수 없습니다. 다시 읽기 후 공고를 선택해 주세요.')
+    return
+  }
 
   const sourceTabId = demo ? (await activeTab().catch(() => null))?.id : readTab.id
   retryPlan = null
@@ -462,9 +388,7 @@ async function startImport() {
     type: 'START_IMPORT',
     ...binding,
     ...(Number.isInteger(sourceTabId) ? { sourceTabId } : {}),
-    candidates: accepted.map(({ noticeNumber, officialRevision }) => (
-      officialRevision ? { noticeNumber, officialRevision } : { noticeNumber }
-    )),
+    candidates: accepted,
   })
 }
 
@@ -478,7 +402,7 @@ elements['notice-list'].addEventListener('change', (event) => {
   }
   if (checkbox.checked) {
     if (!selected.size) selectionOwner = sessionBinding(workerState.session)
-    if (!selected.has(number) && selected.size === maxCandidates) {
+    if (!selected.has(number) && selected.size === MAX_CANDIDATES) {
       checkbox.checked = false
       return
     }

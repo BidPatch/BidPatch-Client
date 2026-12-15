@@ -99,6 +99,21 @@ npm run build
 - [Spring 로그인·프로필 구현](https://github.com/BidPatch/BidPatch-Server/blob/e523507a7704591d607d69151da809c44c464e6a/src/main/java/com/bidpatch/server/user/controller/UserController.java#L40-L58)
 - [웹의 API 연동과 가져오기 결과 조회](../docs/api.md)
 
+## 가져오기 코드 구조
+
+| 파일 | 역할 |
+| --- | --- |
+| `popup.mjs` | 선택·로그인·재시도 화면과 사용자 입력 처리 |
+| `notice-reader.mjs`, `read-bids.js` | 탭과 문서 확인, 나라장터 표 판독, 전송 직전 선택 행 재확인 |
+| `candidate-utils.mjs` | 공고 식별, 요청당 100건 제한값, 공고번호와 차수만 담은 요청 본문 생성 |
+| `background.mjs`, `web-bridge.js` | 실행 요청 전달과 결과 화면 연결 |
+| `import-service.mjs` | 사용자별 가져오기와 재시도 순서 제어 |
+| `import-api.mjs`, `import-session.mjs` | Spring HTTP 요청, 로그인과 토큰 갱신 |
+| `import-storage.mjs` | 세션과 사용자별 요청 이력 저장 및 복구 |
+| `import-retry.mjs`, `import-errors.mjs` | 재시도 대상 판별과 사용자 안내 문구 관리 |
+
+화면을 다시 읽을 때는 사용자가 선택한 차수의 표기까지 같아야 합니다. 서버 요청과 재시도 이력을 비교할 때는 `1`과 `001`을 같은 차수로 처리합니다. 차수를 알 수 없는 경우와 최초 차수 `000`은 구분합니다.
+
 ## 팀 환경에서 확인할 항목
 
 - 실제 로그인 상태의 나라장터 화면에서 목록, 페이지 이동, 공고번호와 차수 표시를 확인합니다. 화면 구성을 인식할 수 없는 경우 확장 팝업에 상태가 표시됩니다.

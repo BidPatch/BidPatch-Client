@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
-import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { build } from '../scripts/build.mjs'
 import { createImportService } from '../extension/import-service.mjs'
 
 const tab = { id: 10, windowId: 20, url: 'https://www.g2b.go.kr/my-bids', status: 'complete' }
@@ -42,10 +43,7 @@ async function waitFor(condition) {
 async function mountPopup(context, { candidates = [candidate(1), candidate(2)], retryId = '', service } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'bidpatch-popup-test-'))
   context.after(() => rm(directory, { recursive: true, force: true }))
-  await Promise.all([
-    copyFile(new URL('../extension/popup.mjs', import.meta.url), join(directory, 'popup.mjs')),
-    writeFile(join(directory, 'settings.mjs'), `export const SETTINGS = ${JSON.stringify({ allowedG2bOrigins: [new URL(tab.url).origin] })}`),
-  ])
+  const folder = await build({ outputRoot: directory, env: {}, demo: false })
 
   const elements = new Map()
   const field = (id) => {
@@ -92,7 +90,7 @@ async function mountPopup(context, { candidates = [candidate(1), candidate(2)], 
     } },
   }
   context.after(() => { delete globalThis.document; delete globalThis.chrome; delete globalThis.location })
-  await import(pathToFileURL(join(directory, 'popup.mjs')).href)
+  await import(pathToFileURL(join(directory, folder, 'popup.mjs')).href)
   await waitFor(() => retryId ? field('retry-items').children.length :
     field('notice-list').children.length === candidates.length && field('login-form').hidden)
 
@@ -320,4 +318,26 @@ test('unverified notices are reviewable after completion, exhausted targets are 
   browser.message = async () => ({ ok: true, state: { ...state, operation: { ...operation, retryExhausted: true } } })
   browser.changed({}, 'local')
   await waitFor(() => field('retry').hidden)
+})
+
+test('a changed results table in the same tab cannot submit the previous selection', async (context) => {
+  const { browser, check, field, sent } = await mountPopup(context)
+  check(0)
+  browser.viewContext = 'different-table'
+  await field('start-import').emit('click')
+  assert.equal(field('start-import').disabled, true)
+  assert.ok(!sent.some(message => message.type === 'START_IMPORT'))
+})
+
+test('rereading a non-G2B tab drops all selections without executing a script', async (context) => {
+  const { browser, check, field, sent } = await mountPopup(context)
+  check(0)
+  browser.query = () => [{ ...tab, url: 'https://example.org/my-bids' }]
+  let injections = 0
+  globalThis.chrome.scripting.executeScript = async () => { injections += 1; return [] }
+  await field('read-again').emit('click')
+  assert.equal(injections, 0)
+  assert.equal(field('open-g2b').hidden, false)
+  assert.equal(field('start-import').disabled, true)
+  assert.ok(!sent.some(message => message.type === 'START_IMPORT'))
 })

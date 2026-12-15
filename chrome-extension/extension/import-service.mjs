@@ -1,101 +1,13 @@
-const STORAGE_KEY = 'bidpatch.import-state'
+import { MAX_CANDIDATES, requestCandidates, serializeCandidates } from './candidate-utils.mjs'
+import { createImportApi, isSuccess } from './import-api.mjs'
+import { problem } from './import-errors.mjs'
+import { findRetryAttempt, isPending, originalSelection, overlappingPending, retrySelection } from './import-retry.mjs'
+import { createImportSession } from './import-session.mjs'
+import { createImportStorage } from './import-storage.mjs'
+
 const EMPTY_STATE = { session: null, operations: [] }
-const MAX_CANDIDATES = 100
 const IMPORT_STATUSES = new Set(['QUEUED', 'RUNNING', 'COMPLETED', 'PARTIAL_FAILED', 'FAILED'])
-const ITEM_OUTCOMES = new Set(['TRACKED', 'ALREADY_TRACKED', 'SKIPPED_ENDED', 'UNVERIFIED', 'FAILED'])
 const SESSION_ACTIONS = new Set(['START_IMPORT', 'PREPARE_RETRY_IMPORT', 'RETRY_IMPORT', 'OPEN_RESULT'])
-const PROBLEMS = {
-  AUTH_REQUIRED: 'BidPatch에 로그인해 주세요.',
-  SESSION_CHANGED: '로그인 정보가 바뀌었습니다. 계정을 확인하고 공고를 다시 선택해 주세요.',
-  INVALID_LOGIN: '이메일과 비밀번호를 입력해 주세요.',
-  LOGIN_REJECTED: '이메일 또는 비밀번호를 확인해 주세요.',
-  NETWORK_ERROR: 'BidPatch 서버에 연결하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.',
-  REQUEST_TIMEOUT: '서버의 응답을 받지 못했습니다. 잠시 후 다시 시도해 주세요.',
-  SERVER_BUSY: '서버에서 처리를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.',
-  INVALID_RESPONSE: '서버의 처리 결과를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.',
-  INVALID_SELECTION: '가져올 공고와 차수를 확인해 주세요.',
-  TOO_MANY_CANDIDATES: '한 번에 공고를 최대 100건까지 가져올 수 있습니다. 선택한 공고 수를 줄여 주세요.',
-  PRIOR_IMPORT_PENDING: '앞서 보낸 가져오기 요청부터 다시 확인해 주세요.',
-  IMPORT_INTERRUPTED: '가져오기 응답을 받기 전에 작업이 중단되었습니다. 다시 시도해 주세요.',
-  IMPORT_UNAVAILABLE: '서버에 공고 가져오기 API가 준비되어 있지 않습니다.',
-  G2B_NOT_CONFIGURED: '서버에 나라장터 OpenAPI 인증키가 설정되어 있지 않습니다. 서버 설정을 확인해 주세요.',
-  IMPORT_FORBIDDEN: '공고를 가져올 권한이 없습니다. BidPatch 계정과 서버 설정을 확인해 주세요.',
-  IMPORT_CONFLICT: '가져오기 요청이 서버에 등록된 내용과 충돌합니다. BidPatch에서 등록 내역을 확인해 주세요.',
-  IMPORT_REJECTED: '선택한 공고를 가져올 수 없습니다. 공고와 차수를 확인해 주세요.',
-  LOGOUT_REJECTED: '서버에서 로그아웃을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.',
-  NOTHING_TO_RETRY: '다시 시도할 가져오기 요청이 없습니다.',
-  RETRY_PLAN_CHANGED: '다시 시도할 공고가 바뀌었습니다. 새 목록을 확인한 뒤 진행해 주세요.',
-  RESULT_UNAVAILABLE: '처음 선택한 공고를 확인할 수 없습니다. 나의투찰내역에서 다시 선택해 주세요.',
-  RESULT_PENDING: '공고를 확인하고 있습니다. 잠시 후 결과를 다시 조회해 주세요.',
-  RESULT_NOT_FOUND: '이 가져오기 결과를 확인할 수 없습니다. 필요한 공고를 다시 선택해 주세요.',
-  RESULT_OPEN_FAILED: '가져오기는 접수되었습니다. 결과 열기를 다시 눌러 주세요.',
-  STATE_UNAVAILABLE: '확장 프로그램의 저장 상태를 읽거나 저장하지 못했습니다. 팝업을 다시 열어 주세요.',
-  UNKNOWN_MESSAGE: '지원하지 않는 확장 프로그램 요청입니다.',
-}
-
-function problem(code) {
-  return { code, message: PROBLEMS[code] }
-}
-
-function serializeCandidates(candidates) {
-  if (!Array.isArray(candidates) || candidates.length === 0) return null
-
-  const selected = new Map()
-  for (const candidate of candidates) {
-    if (typeof candidate?.noticeNumber !== 'string') return null
-    const noticeNumber = candidate.noticeNumber.trim().toUpperCase()
-    if (!/^[A-Z0-9-]{1,64}$/u.test(noticeNumber)) return null
-
-    const supplied = candidate.officialRevision
-    const officialRevision = normalizeRevision(supplied)
-    if (supplied !== undefined && officialRevision === undefined) return null
-    if (selected.has(noticeNumber) && selected.get(noticeNumber).officialRevision !== officialRevision) return null
-    const entry = officialRevision === undefined ? { noticeNumber } : { noticeNumber, officialRevision }
-    selected.set(noticeNumber, entry)
-  }
-  const entries = [...selected.values()]
-  return {
-    body: JSON.stringify({ candidates: entries }),
-    selectionKey: JSON.stringify([...selected.keys()].sort().map((number) => [number, selected.get(number).officialRevision])),
-    candidateCount: entries.length,
-  }
-}
-
-function normalizeRevision(value) {
-  return typeof value === 'string' && /^\d{1,3}$/u.test(value) ? value.padStart(3, '0') : undefined
-}
-
-function isPending(operation) {
-  return operation?.phase === 'sending' || operation?.phase === 'retryable'
-}
-
-function requestCandidates(operation) {
-  return JSON.parse(operation.body).candidates
-}
-
-function overlappingPending(operations, selection, exceptId) {
-  const selected = new Set(requestCandidates(selection).map(({ noticeNumber }) => noticeNumber.toUpperCase()))
-  return operations.find((entry) => isPending(entry) && entry.id !== exceptId &&
-    requestCandidates(entry).some(({ noticeNumber }) => selected.has(noticeNumber.toUpperCase())))
-}
-
-function readUser(user) {
-  if (typeof user?.id !== 'string' || !user.id || typeof user.name !== 'string' || typeof user.email !== 'string') return null
-  return { id: user.id, name: user.name, email: user.email }
-}
-
-function isToken(value) {
-  return typeof value === 'string' && /^\S+$/u.test(value)
-}
-
-function readAccess(value) {
-  if (!isToken(value?.accessToken) || typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt))) return null
-  return { accessToken: value.accessToken, expiresAt: value.expiresAt }
-}
-
-function isSuccess(status) {
-  return status >= 200 && status < 300
-}
 
 function isImportId(value) {
   return typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/u.test(value)
@@ -111,62 +23,6 @@ function resultLookupError(reply, importId) {
     return problem('INVALID_RESPONSE')
   }
   return null
-}
-
-function originalSelection(items) {
-  if (!Array.isArray(items) || !items.length || items.length > MAX_CANDIDATES) return null
-  // officialRevision can be the revision collected later, never a substitute for the selection.
-  if (items.some(item => !item || !Object.hasOwn(item, 'observedRevision') ||
-      (item.observedRevision !== null && !normalizeRevision(item.observedRevision)))) return null
-  const selection = serializeCandidates(items.map(item => ({
-    noticeNumber: item.noticeNumber, officialRevision: item.observedRevision ?? undefined,
-  })))
-  return selection?.candidateCount === items.length ? selection : null
-}
-
-function candidateKey(candidate) {
-  return JSON.stringify([candidate.noticeNumber.toUpperCase(), normalizeRevision(candidate.officialRevision)])
-}
-
-function retrySelection(operation, result, operations) {
-  const { failure, items } = result
-  if (!Array.isArray(items)) return undefined
-  const candidates = requestCandidates(operation)
-  // Spring returns rows in request order. Reuse each matching original candidate.
-  if (items.length !== candidates.length ||
-      items.some((item, index) => (
-        item?.noticeNumber !== candidates[index].noticeNumber.toUpperCase() ||
-        !ITEM_OUTCOMES.has(item.outcome) ||
-        (item.retryable != null && typeof item.retryable !== 'boolean') ||
-        (Object.hasOwn(item, 'observedRevision') &&
-          (item.observedRevision === null ? candidates[index].officialRevision !== undefined :
-            normalizeRevision(item.observedRevision) === undefined ||
-            normalizeRevision(item.observedRevision) !== normalizeRevision(candidates[index].officialRevision)))
-      ))) {
-    return undefined
-  }
-  // A later accepted request owns its rows, including when the user selected them manually.
-  // A failure there can be handled in that newer request, never in two different batches.
-  const covered = new Set()
-  const index = operations.findIndex(entry => entry.id === operation.id)
-  for (const entry of operations.slice(index + 1)) {
-    if (entry.phase !== 'accepted') continue
-    for (const row of requestCandidates(entry)) covered.add(candidateKey(row))
-  }
-  let hasUnverified = false
-  const remaining = candidates.filter((candidate, index) => {
-    if (covered.has(candidateKey(candidate))) return false
-    const item = items[index]
-    if (item.outcome === 'UNVERIFIED') {
-      hasUnverified = true
-      return true
-    }
-    if (result.status === 'COMPLETED' || item.outcome !== 'FAILED') return false
-    // Historical jobs expose only a representative batch failure.
-    return item.retryable === true || (item.retryable == null && failure?.retryable === true &&
-      typeof failure.code === 'string' && failure.code.length > 0 && item.reasonCode === failure.code)
-  })
-  return { candidates: remaining, hasUnverified }
 }
 
 function readSource(source) {
@@ -185,65 +41,15 @@ export function createImportService({
   newOperationId = () => crypto.randomUUID(),
   timeoutMs = 12_000,
 }) {
-  const apiBase = new URL(settings.apiBaseUrl)
-  apiBase.pathname = apiBase.pathname.replace(/\/?$/u, '/')
+  const api = createImportApi({ apiBaseUrl: settings.apiBaseUrl, fetch: fetchImpl, timeoutMs })
+  const { currentSession, signIn, withAccess } = createImportSession(api, now)
+  const { load, loadOperations, saveSession, saveOperations, updateOperation, stillSignedIn } =
+    createImportStorage({ storage, operationStorage, apiBaseUrl: api.baseUrl, demo: settings.demo, currentSession })
   const webBase = new URL(settings.webBaseUrl)
-  const operationPrefix = `bidpatch.import-operations:${JSON.stringify([settings.demo === true, apiBase.href])}:`
   let applyingOperationId = null
   let accountGeneration = 0
   let queue = Promise.resolve()
   const pendingCommands = new Map()
-  const legacySessionId = crypto.randomUUID()
-
-  async function loadOperations(session, legacy) {
-    if (!session) return []
-    const storageKey = operationPrefix + session.user.id
-    const operations = (await operationStorage.get(storageKey))[storageKey] ?? []
-    if (legacy?.userId !== session.user.id || operations.some(({ key }) => key === legacy.key)) return operations
-    const selection = serializeCandidates(requestCandidates(legacy))
-    return [{ ...legacy, id: 'previous-import', selectionKey: selection?.selectionKey }, ...operations]
-  }
-
-  async function load() {
-    const saved = (await storage.get(STORAGE_KEY))[STORAGE_KEY]
-    const session = currentSession(saved?.session)
-    return { session, legacy: saved?.operation, operations: await loadOperations(session, saved?.operation) }
-  }
-
-  async function saveSession(session, legacy) {
-    await storage.set({ [STORAGE_KEY]: { session, ...(legacy ? { operation: legacy } : {}) } })
-  }
-
-  async function saveOperations(userId, operations) {
-    await operationStorage.set({ [operationPrefix + userId]: operations })
-  }
-
-  async function updateOperation(state, operation, session = state.session) {
-    const operations = state.operations.some(({ id }) => id === operation.id)
-      ? state.operations.map((entry) => entry.id === operation.id ? operation : entry)
-      : [...state.operations, operation]
-    // The POST and its durable job history must never get ahead of the saved request key.
-    await saveOperations(operation.userId, operations)
-    const legacy = state.legacy?.userId === operation.userId ? undefined : state.legacy
-    if (session !== state.session || state.legacy?.userId === operation.userId) {
-      await saveSession(session, legacy)
-    }
-    return { session, legacy, operations }
-  }
-
-  function currentSession(value) {
-    const user = readUser(value?.user)
-    const access = readAccess(value)
-    const refreshToken = isToken(value?.refreshToken) ? value.refreshToken : null
-    if (!user || !access || (!refreshToken && Date.parse(access.expiresAt) <= now())) return null
-    return { user, ...access, refreshToken, sessionId: value.sessionId ?? legacySessionId }
-  }
-
-  async function stillSignedIn(session) {
-    const saved = (await storage.get(STORAGE_KEY))[STORAGE_KEY]
-    const current = currentSession(saved?.session)
-    return current?.sessionId === session.sessionId && current.user.id === session.user.id
-  }
 
   function resultUrl(importId) {
     const url = new URL(webBase)
@@ -278,65 +84,10 @@ export function createImportService({
     }
   }
 
-  async function request(route, { method = 'POST', body, accessToken, key, readJsonOn } = {}) {
-    const headers = new Headers({ Accept: 'application/json' })
-    if (body !== undefined) headers.set('Content-Type', 'application/json')
-    if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
-    if (key) headers.set('Idempotency-Key', key)
-
-    const controller = new AbortController()
-    let timeout
-    try {
-      const request = async () => {
-        const reply = await fetchImpl(new URL(route, apiBase).href, {
-          method, headers, body, signal: controller.signal,
-          credentials: 'omit', cache: 'no-store', redirect: 'error',
-        })
-        const data = readJsonOn?.(reply.status) ? await reply.json().catch(() => null) : null
-        return { status: reply.status, data }
-      }
-      const deadline = new Promise((resolve) => {
-        timeout = setTimeout(() => {
-          resolve({ error: problem('REQUEST_TIMEOUT') })
-          controller.abort()
-        }, timeoutMs)
-      })
-      return await Promise.race([request(), deadline])
-    } catch {
-      return { error: problem('NETWORK_ERROR') }
-    } finally {
-      clearTimeout(timeout)
-    }
-  }
-
-  async function login(state, { email, password }) {
-    if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
-      return response(state, problem('INVALID_LOGIN'))
-    }
-    const reply = await request('auth/login', {
-      body: JSON.stringify({ email: email.trim(), password }),
-      readJsonOn: isSuccess,
-    })
-    if (reply.error) return response(state, reply.error)
-    if (reply.status === 400 || reply.status === 401 || reply.status === 403) return response(state, problem('LOGIN_REJECTED'))
-    if (reply.status === 429 || reply.status >= 500) return response(state, problem('SERVER_BUSY'))
-
-    const access = readAccess(reply.data)
-    const refreshToken = reply.data?.refreshToken
-    if (!access || Date.parse(access.expiresAt) <= now() || !isToken(refreshToken)) {
-      return response(state, problem('INVALID_RESPONSE'))
-    }
-
-    const profile = await request('users/me', {
-      method: 'GET', accessToken: access.accessToken, readJsonOn: isSuccess,
-    })
-    if (profile.error) return response(state, profile.error)
-    if (profile.status === 401 || profile.status === 403) return response(state, problem('AUTH_REQUIRED'))
-    if (profile.status === 429 || profile.status >= 500) return response(state, problem('SERVER_BUSY'))
-    const user = readUser(profile.data?.user)
-    if (!user) return response(state, problem('INVALID_RESPONSE'))
-
-    const session = { user, ...access, refreshToken, sessionId: crypto.randomUUID() }
+  async function login(state, message) {
+    const { session, error } = await signIn(message)
+    if (error) return response(state, error)
+    const { user } = session
     let { legacy } = state
     if (legacy && legacy.userId === state.session?.user.id && legacy.userId !== user.id) {
       await saveOperations(state.session.user.id, state.operations)
@@ -352,36 +103,10 @@ export function createImportService({
     return response({ session, operations })
   }
 
-  async function refresh(session) {
-    if (!session.refreshToken) return { session: null }
-    const reply = await request('auth/refresh', {
-      body: JSON.stringify({ refreshToken: session.refreshToken }), readJsonOn: isSuccess,
-    })
-    if (reply.error) return { session, error: reply.error }
-    if ([400, 401, 403].includes(reply.status)) return { session: null }
-    if (reply.status === 429 || reply.status >= 500) return { session, error: problem('SERVER_BUSY') }
-    const access = readAccess(reply.data)
-    if (!access || Date.parse(access.expiresAt) <= now()) return { session, error: problem('INVALID_RESPONSE') }
-    return { session: { ...session, ...access } }
-  }
-
-  async function withAccess(session, send) {
-    if (Date.parse(session.expiresAt) > now()) {
-      const reply = await send(session.accessToken)
-      if (reply.status !== 401) return { session, reply }
-    }
-
-    const renewed = await refresh(session)
-    if (renewed.error) return { session, reply: { error: renewed.error } }
-    if (!renewed.session) return { session: null, reply: { status: 401 } }
-    const reply = await send(renewed.session.accessToken)
-    return { session: reply.status === 401 ? null : renewed.session, reply }
-  }
-
   async function logout(state) {
     const { session, legacy } = state
     if (session) {
-      const result = await withAccess(session, (accessToken) => request('auth/logout', { accessToken }))
+      const result = await withAccess(session, api.logout)
       const { reply } = result
       if (reply.error || (reply.status !== 401 && !isSuccess(reply.status))) {
         const next = { ...state, session: result.session }
@@ -424,10 +149,7 @@ export function createImportService({
       const result = await withAccess(state.session, async (accessToken) => {
         // Persistence and refresh can both yield. Recheck the binding immediately before each POST.
         if (!await stillSignedIn(state.session)) return { error: problem('SESSION_CHANGED') }
-        return request('tracked-notice-imports', {
-          body: operation.body, accessToken, key: operation.key,
-          readJsonOn: (status) => status === 202 || status === 503,
-        })
+        return api.submit(accessToken, operation)
       })
       const { reply, session } = result
       if (reply.error?.code === 'SESSION_CHANGED') {
@@ -464,10 +186,7 @@ export function createImportService({
   }
 
   async function lookupResult(state, operation, importId = operation.importId) {
-    const { reply, session } = await withAccess(state.session, (accessToken) => request(
-      `tracked-notice-imports/${encodeURIComponent(importId)}`,
-      { method: 'GET', accessToken, readJsonOn: isSuccess },
-    ))
+    const { reply, session } = await withAccess(state.session, accessToken => api.result(accessToken, importId))
     if (!await stillSignedIn(state.session)) {
       return { state: await load(), operation: null, error: problem('SESSION_CHANGED') }
     }
@@ -531,13 +250,8 @@ export function createImportService({
     const target = state.operations.find((entry) => entry.importId === importId)
     if (target && target.phase !== 'accepted') return response(state, target.error ?? problem('RESULT_UNAVAILABLE'), target)
 
-    // A parent can have several retries for different rows. Only reuse the exact confirmed selection.
     const approved = prepare ? null : serializeCandidates(message.candidates)
-    const child = target && state.operations.findLast((entry) => {
-      if (entry.parentId !== target.id) return false
-      if (prepare) return isPending(entry)
-      return approved && entry.selectionKey === approved.selectionKey && (isPending(entry) || entry.phase === 'accepted')
-    })
+    const child = target && findRetryAttempt(state.operations, target, prepare, approved)
     if (child?.phase === 'accepted') return response(state, undefined, child)
     let checked = { state, operation: target }
     let candidates
