@@ -570,6 +570,7 @@ function NoticeRows({ rows, go, now }: { rows: Notice[]; go: ViewProps['go']; no
         <tbody>
           {rows.map((notice) => {
             const state = noticeState(notice)
+            const previousCollection = notice.versionId && notice.collectionStatus && notice.collectionStatus !== 'READY'
             const met = notice.items.filter((item) => item.status === 'MET').length
             const remaining = notice.items.length - met
             return (
@@ -577,12 +578,14 @@ function NoticeRows({ rows, go, now }: { rows: Notice[]; go: ViewProps['go']; no
                 <td className={styles.primaryCell}>
                   <div className={styles.noticeTopline}>
                     <span>{notice.agency}</span>
-                    <span>공식 차수 {notice.revision ?? '미확인'}</span>
+                    {notice.revision && (
+                      <span>{previousCollection ? '마지막 수집 차수' : '공식 차수'} {notice.revision}</span>
+                    )}
                   </div>
                   <DetailButton onClick={() => go({ page: 'detail', id: notice.id, tab: 'checklist' })}>
                     {notice.title}
                   </DetailButton>
-                  <span className={styles.meta}>{notice.number}</span>
+                  {notice.number !== notice.title && <span className={styles.meta}>{notice.number}</span>}
                 </td>
                 <td data-label="상태">
                   <Badge tone={state.tone}>{state.text}</Badge>
@@ -617,7 +620,9 @@ function NoticeRows({ rows, go, now }: { rows: Notice[]; go: ViewProps['go']; no
                         : notice.phase === 'NO_UPLOADS'
                           ? '서류 추가 필요'
                           : notice.phase === 'FAILED'
-                            ? '분석 결과 확인 필요'
+                            ? notice.collectionStatus === 'FAILED'
+                              ? '원본 수집 확인 필요'
+                              : '분석 결과 확인 필요'
                             : '결과 준비 중'}
                     </span>
                   )}

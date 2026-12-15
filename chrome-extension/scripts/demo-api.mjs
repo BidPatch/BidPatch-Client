@@ -146,11 +146,16 @@ export function createDemoApi({ webOrigin = 'http://localhost:5173' } = {}) {
 
       const importId = existing?.importId ?? `imp_demo_${randomUUID()}`
       if (!existing) {
-        const items = candidates.map(({ noticeNumber }) => {
+        const items = candidates.map(({ noticeNumber, officialRevision: observedRevision }) => {
           const previous = tracked.get(noticeNumber)
           const row = previous ?? trackedNotice(fixtures.get(noticeNumber))
           tracked.set(noticeNumber, row)
-          return { noticeNumber, outcome: previous ? 'ALREADY_TRACKED' : 'TRACKED', trackedNoticeId: row.trackedNoticeId }
+          const confirmedRevision = row.latestVersion.officialRevision
+          return {
+            noticeNumber, observedRevision: observedRevision ?? null, confirmedRevision,
+            collectedRevision: confirmedRevision, officialRevision: confirmedRevision,
+            outcome: previous ? 'ALREADY_TRACKED' : 'TRACKED', trackedNoticeId: row.trackedNoticeId,
+          }
         })
         imports.set(importId, { importId, status: 'COMPLETED', items, failure: null })
         importKeys.set(key, { importId, body })

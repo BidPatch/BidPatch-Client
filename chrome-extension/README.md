@@ -76,6 +76,8 @@ npm run build
 | 접수 응답 | `202 Accepted`의 `importId` 사용 |
 | 결과 화면 | `#/notices?importId=…` · React가 `GET /api/v1/tracked-notice-imports/{importId}` 호출 |
 
+확장의 **상태 확인 후 재시도**는 접수된 작업의 결과를 서버에서 확인합니다. 서버가 재시도 가능한 실패를 반환하면 해당 오류로 실패한 공고만 새 키로 요청합니다. 접수 응답을 받지 못한 경우에는 **같은 요청 다시 보내기**로 기존 요청 키를 재사용합니다.
+
 ```json
 {
   "candidates": [

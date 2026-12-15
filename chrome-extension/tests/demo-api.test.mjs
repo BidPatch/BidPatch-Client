@@ -64,12 +64,15 @@ test('demo notices follow the real extension transport and appear only when sele
   assert.equal(result.items.length, 1)
   assert.equal(result.items[0].noticeNumber, selected.noticeNumber)
   assert.equal(result.items[0].outcome, 'TRACKED')
+  assert.equal(result.items[0].observedRevision, selected.officialRevision)
 
   const notices = await api(request('tracked-notices?status=ACTIVE', { token: webToken }))
   const { items: [tracked], nextCursor } = await notices.json()
   assert.equal(nextCursor, null)
   assert.equal(tracked.latestVersion.title, selected.title)
   assert.equal(tracked.latestVersion.officialRevision, '001')
+  assert.equal(result.items[0].confirmedRevision, tracked.latestVersion.officialRevision)
+  assert.equal(result.items[0].collectedRevision, tracked.latestVersion.officialRevision)
   const detail = `tracked-notices/${result.items[0].trackedNoticeId}`
   const version = `?noticeVersionId=${tracked.latestVersion.id}`
   const reactPaths = [detail, `${detail}/versions`, `${detail}/review-results${version}`,

@@ -39,6 +39,61 @@ test('all lists render with data and with empty results and honor the urgent fil
   }
 })
 
+test('import results distinguish saved, checked and selected revisions', async () => {
+  const { ImportResultRow } = await server.ssrLoadModule('/src/lists/ImportResults.tsx')
+  const base = { noticeNumber: 'R26BK01503660', outcome: 'TRACKED', trackedNoticeId: 'tracked' }
+  const row = (item) => render(ImportResultRow, { item: { ...base, ...item } })
+
+  const confirmed = row({ observedRevision: '002', confirmedRevision: '003', collectedRevision: '003' })
+  assert.match(confirmed, /R26BK01503660 · 003차/)
+  assert.match(confirmed, /선택한 차수 002차/)
+  assert.doesNotMatch(confirmed, /조회에서 확인한 차수/)
+
+  const legacy = row({ officialRevision: '002' })
+  assert.match(legacy, /선택한 차수 002차/)
+  assert.doesNotMatch(legacy, /R26BK01503660 · 002차/)
+
+  const same = row({ observedRevision: '2', confirmedRevision: '002', collectedRevision: '002' })
+  assert.match(same, /R26BK01503660 · 002차/)
+  assert.doesNotMatch(same, /선택한 차수/)
+
+  const checkedOnly = row({ outcome: 'FAILED', observedRevision: '002', confirmedRevision: '003', collectedRevision: null })
+  assert.match(checkedOnly, /조회에서 확인한 차수 003차/)
+  assert.match(checkedOnly, /선택한 차수 002차/)
+  assert.doesNotMatch(checkedOnly, /R26BK01503660 · 003차/)
+  const unknown = row({ observedRevision: null, confirmedRevision: null, collectedRevision: null })
+  assert.match(unknown, /R26BK01503660/)
+  assert.doesNotMatch(unknown, /선택한 차수/)
+})
+
+test('the tracked list marks the last collected revision while a newer version is pending', async () => {
+  const lists = await load('lists/Lists')
+  const { summary } = await server.ssrLoadModule('/src/api/notices.ts')
+  const collected = { id: 'v1', title: '수집된 공고', officialRevision: '002', versionNumber: 1 }
+  const notice = summary({
+    trackedNoticeId: 'tracked',
+    noticeNumber: 'R26BK01503660',
+    status: 'ACTIVE',
+    collectionStatus: 'RUNNING',
+    latestVersion: collected,
+  })
+  assert.equal(notice.revision, '002')
+  assert.equal(notice.versionId, 'v1')
+  assert.equal(notice.title, collected.title)
+  const html = render(lists, { route: { page: 'notices' }, notices: [notice] })
+  assert.match(html, /원본 수집 중/)
+  assert.match(html, /마지막 수집 차수 002/)
+  assert.doesNotMatch(html, /공식 차수 002/)
+  const ready = render(lists, { route: { page: 'notices' }, notices: [summary({
+    trackedNoticeId: 'tracked',
+    noticeNumber: 'R26BK01503660',
+    status: 'ACTIVE',
+    collectionStatus: 'READY',
+    latestVersion: { ...collected, officialRevision: '003' },
+  })] })
+  assert.match(ready, /공식 차수 003/)
+})
+
 test('detail tabs render on valid, unavailable and pending notice data', async () => {
   const details = await load('detail/NoticeDetail')
   const current = initialNotices[0]

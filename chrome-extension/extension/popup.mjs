@@ -15,6 +15,14 @@ const noticeMessages = {
   READY: 'BidPatch에 등록할 공고를 선택하세요. 같은 공고의 차수는 하나만 선택할 수 있습니다.',
 }
 
+const importResultMessages = {
+  QUEUED: '서버에서 공고 가져오기를 기다리고 있습니다.',
+  RUNNING: '서버에서 공고 정보를 확인하고 있습니다.',
+  COMPLETED: '공고 가져오기 처리가 완료되었습니다.',
+  PARTIAL_FAILED: '일부 공고를 가져오지 못했습니다. BidPatch에서 결과를 확인하세요.',
+  FAILED: '공고를 가져오지 못했습니다. BidPatch에서 결과를 확인하세요.',
+}
+
 const selected = new Map()
 let workerState = null
 let readTab = null
@@ -68,10 +76,13 @@ function renderState() {
     }
     const error = operation.error?.message || ''
     elements.result.hidden = false
-    elements['operation-status'].textContent = messages[operation.phase] || ''
+    elements['operation-status'].textContent = importResultMessages[operation.resultStatus] ?? messages[operation.phase] ?? ''
     elements['operation-error'].textContent = error
     elements['operation-error'].hidden = !error
-    elements.retry.hidden = operation.phase !== 'retryable'
+    const awaitingResult = operation.phase === 'accepted' &&
+      (!operation.resultStatus || operation.resultStatus === 'QUEUED' || operation.resultStatus === 'RUNNING')
+    elements.retry.hidden = operation.phase !== 'retryable' && !awaitingResult
+    elements.retry.textContent = awaitingResult ? '상태 확인 후 재시도' : '같은 요청 다시 보내기'
     elements['open-result'].hidden = operation.phase !== 'accepted' || !operation.importId
   }
   renderControls()

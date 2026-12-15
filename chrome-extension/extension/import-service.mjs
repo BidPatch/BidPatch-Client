@@ -1,5 +1,6 @@
 const STORAGE_KEY = 'bidpatch.import-state'
 const EMPTY_STATE = { session: null, operation: null }
+const IMPORT_STATUSES = new Set(['QUEUED', 'RUNNING', 'COMPLETED', 'PARTIAL_FAILED', 'FAILED'])
 const PROBLEMS = {
   AUTH_REQUIRED: 'BidPatch에 로그인해 주세요.',
   INVALID_LOGIN: '이메일과 비밀번호를 입력해 주세요.',
@@ -72,6 +73,33 @@ function isImportId(value) {
   return typeof value === 'string' && value.length > 0 && value !== '.' && value !== '..' && !/\s|[\x00-\x1f\x7f]/u.test(value)
 }
 
+function resultLookupError(reply, importId) {
+  if (reply.error) return reply.error
+  if (reply.status === 401) return problem('AUTH_REQUIRED')
+  if (reply.status === 403) return problem('IMPORT_FORBIDDEN')
+  if (reply.status === 404) return problem('RESULT_UNAVAILABLE')
+  if ([408, 429].includes(reply.status) || reply.status >= 500) return problem('SERVER_BUSY')
+  if (reply.status !== 200 || reply.data?.importId !== importId || !IMPORT_STATUSES.has(reply.data.status)) {
+    return problem('INVALID_RESPONSE')
+  }
+  return null
+}
+
+function retrySelection(operation, result) {
+  const { failure, items } = result
+  if (typeof failure.code !== 'string' || !failure.code || !Array.isArray(items)) return null
+  const { candidates } = JSON.parse(operation.body)
+  // Spring returns rows in request order. Reuse each matching original candidate.
+  if (items.length !== candidates.length ||
+      items.some((item, index) => item?.noticeNumber !== candidates[index].noticeNumber.toUpperCase())) {
+    return null
+  }
+  // The batch's failure identifies one retryable cause; other rows can have permanent failures.
+  return serializeCandidates(candidates.filter((_, index) => (
+    items[index].outcome === 'FAILED' && items[index].reasonCode === failure.code
+  )))
+}
+
 export function createImportService({
   storage,
   fetch: fetchImpl = globalThis.fetch,
@@ -117,6 +145,7 @@ export function createImportService({
               phase: interrupted ? 'retryable' : operation.phase,
               candidateCount: operation.candidateCount,
               ...(operation.importId ? { importId: operation.importId, resultUrl: operation.resultUrl } : {}),
+              ...(operation.resultStatus ? { resultStatus: operation.resultStatus } : {}),
               ...(interrupted ? { error: problem('IMPORT_INTERRUPTED') } : operation.error ? { error: operation.error } : {}),
             }
           : null,
@@ -301,13 +330,54 @@ export function createImportService({
     }
   }
 
+  async function retryAccepted(state, session) {
+    const { operation } = state
+    const { importId } = operation
+    if (!isImportId(importId)) return response(state, problem('RESULT_UNAVAILABLE'))
+
+    const result = await withAccess(session, (accessToken) => request(
+      `tracked-notice-imports/${encodeURIComponent(importId)}`,
+      { method: 'GET', accessToken, readJsonOn: isSuccess },
+    ))
+    const { reply } = result
+    const next = { ...state, session: result.session }
+    const lookupError = resultLookupError(reply, importId)
+    if (lookupError) {
+      if (result.session !== session) await save(next)
+      return response(next, lookupError)
+    }
+
+    const { status, failure } = reply.data
+    const failed = status === 'FAILED' || status === 'PARTIAL_FAILED'
+    if (failed && failure?.retryable === true) {
+      const selection = retrySelection(operation, reply.data)
+      if (!selection) {
+        if (result.session !== session) await save(next)
+        return response(next, problem('INVALID_RESPONSE'))
+      }
+      return submit({
+        ...selection,
+        selectionBody: operation.selectionBody ?? operation.body,
+        userId: session.user.id,
+        key: newKey(),
+      }, result.session)
+    }
+
+    next.operation = { ...operation, resultStatus: status }
+    await save(next)
+    return response(next)
+  }
+
   async function start(state, selection) {
     if (!selection) return response(state, problem('INVALID_SELECTION'))
     const session = currentSession(state.session)
     if (!session) return response(state, problem('AUTH_REQUIRED'))
     const operation = state.operation?.userId === session.user.id ? state.operation : null
     if (isPending(operation)) return response(state, problem('PRIOR_IMPORT_PENDING'))
-    if (operation?.phase === 'accepted' && operation.body === selection.body) return response(state)
+    if (operation?.phase === 'accepted' &&
+        (operation.body === selection.body || operation.selectionBody === selection.body)) {
+      return retryAccepted(state, session)
+    }
 
     return submit({ ...selection, userId: session.user.id, key: newKey() }, session)
   }
@@ -316,10 +386,10 @@ export function createImportService({
     const session = currentSession(state.session)
     if (!session) return response(state, problem('AUTH_REQUIRED'))
     const operation = state.operation
-    if (operation?.userId !== session.user.id || !isPending(operation)) {
-      return response(state, problem('NOTHING_TO_RETRY'))
-    }
-    return submit(operation, session)
+    if (operation?.userId !== session.user.id) return response(state, problem('NOTHING_TO_RETRY'))
+    if (isPending(operation)) return submit(operation, session)
+    if (operation.phase === 'accepted') return retryAccepted(state, session)
+    return response(state, problem('NOTHING_TO_RETRY'))
   }
 
   async function run(message, selection) {

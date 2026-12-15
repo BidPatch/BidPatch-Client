@@ -1,4 +1,4 @@
-import type { ImportResult, Requirement, ReviewRun, Version, Attachment } from './api/types.ts'
+import type { Attachment, ImportResult, Job, Requirement, ReviewRun, Version } from './api/types.ts'
 export type Page = 'home' | 'notices' | 'changes' | 'tasks' | 'documents' | 'detail'
 export type Tab = 'checklist' | 'changes' | 'documents' | 'submission'
 export interface Route {
@@ -89,6 +89,7 @@ export interface Notice {
   history?: ReviewRun[]
   reviewId?: string
   historical?: boolean
+  collectionStatus?: Job
   checklistStatus?: string
   comparisonStatus?: string
   sourceUrl?: string | null

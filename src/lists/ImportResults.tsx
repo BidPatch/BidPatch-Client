@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useState } from 'react'
-import type { ImportOutcome, ImportResult } from '../api/types'
+import type { ImportItem, ImportOutcome, ImportResult } from '../api/types'
 import type { Notice, ViewProps } from '../model'
 import { Badge, DetailButton } from './ListShared'
 import type { Tone } from './listModel'
@@ -27,12 +27,47 @@ function example(notices: Notice[]): ImportResult {
     status: 'COMPLETED',
     items: notices.length
       ? [
-          { noticeNumber: notices[0].number, outcome: 'TRACKED', trackedNoticeId: notices[0].id },
+          {
+            noticeNumber: notices[0].number,
+            collectedRevision: notices[0].revision,
+            outcome: 'TRACKED',
+            trackedNoticeId: notices[0].id,
+          },
           { noticeNumber: 'R26BK00000007', outcome: 'SKIPPED_ENDED' },
           { noticeNumber: 'R26BK00000008', outcome: 'UNVERIFIED' },
         ]
       : [],
   }
+}
+
+export function ImportResultRow({ item, go }: { item: ImportItem; go: ViewProps['go'] }) {
+  const { noticeNumber, confirmedRevision, collectedRevision, outcome, trackedNoticeId } = item
+  // Older responses echoed the selected revision in officialRevision.
+  const observedRevision = item.observedRevision === undefined && confirmedRevision === undefined && collectedRevision === undefined
+    ? item.officialRevision
+    : item.observedRevision
+  const { label, tone } = outcomeDisplay[outcome] ?? outcomeDisplay.UNVERIFIED
+  const noticeLabel = collectedRevision ? `${noticeNumber} · ${collectedRevision}차` : noticeNumber
+  const collected = collectedRevision?.padStart(3, '0')
+  const confirmed = confirmedRevision?.padStart(3, '0')
+  const showConfirmation = confirmedRevision && confirmed !== collected
+  const showObservation = observedRevision &&
+    observedRevision.padStart(3, '0') !== collected && observedRevision.padStart(3, '0') !== confirmed
+
+  return (
+    <div className={styles.importItem}>
+      <Badge tone={tone}>{label}</Badge>
+      {trackedNoticeId ? (
+        <DetailButton onClick={() => go({ page: 'detail', id: trackedNoticeId, tab: 'checklist' })}>
+          {noticeLabel}
+        </DetailButton>
+      ) : (
+        <span>{noticeLabel}</span>
+      )}
+      {showConfirmation && <span>조회에서 확인한 차수 {confirmedRevision}차</span>}
+      {showObservation && <span>선택한 차수 {observedRevision}차</span>}
+    </div>
+  )
 }
 
 export default function ImportResults({
@@ -105,28 +140,16 @@ export default function ImportResults({
             {live && <> · {data.importId}</>}
           </p>
           {(data.status === 'FAILED' || data.status === 'PARTIAL_FAILED') && (
-            <p>{data.failure?.message || '실패한 공고를 확장 프로그램에서 다시 시도하세요.'}</p>
+            <p>{data.failure?.message || '공고별 처리 결과를 확인하세요.'}</p>
+          )}
+          {(data.status === 'FAILED' || data.status === 'PARTIAL_FAILED') && data.failure?.retryable && (
+            <p>실패한 공고는 확장 프로그램에서 상태 확인 후 재시도를 누르세요.</p>
           )}
           {(data.status === 'QUEUED' || data.status === 'RUNNING') && <p>잠시 후 다시 조회하세요.</p>}
           {data.status === 'COMPLETED' && !data.items?.length && <p>가져온 공고가 없습니다.</p>}
-          {data.items?.map(({ noticeNumber, officialRevision, outcome, trackedNoticeId }, index) => {
-            const { label, tone } = outcomeDisplay[outcome] ?? outcomeDisplay.UNVERIFIED
-            const noticeLabel = officialRevision ? `${noticeNumber} · ${officialRevision}차` : noticeNumber
-            return (
-              <div className={styles.importItem} key={noticeNumber + ':' + index}>
-                <Badge tone={tone}>{label}</Badge>
-                {trackedNoticeId ? (
-                  <DetailButton
-                    onClick={() => go({ page: 'detail', id: trackedNoticeId, tab: 'checklist' })}
-                  >
-                    {noticeLabel}
-                  </DetailButton>
-                ) : (
-                  <span>{noticeLabel}</span>
-                )}
-              </div>
-            )
-          })}
+          {data.items?.map((item, index) => (
+            <ImportResultRow key={item.noticeNumber + ':' + index} item={item} go={go} />
+          ))}
         </div>
       )}
     </div>

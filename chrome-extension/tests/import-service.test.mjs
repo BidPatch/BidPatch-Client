@@ -258,16 +258,198 @@ test('a terminal API rejection cannot be retried as an uncertain request', async
 })
 
 test('duplicate clicks share the request and accepted result, while manual navigation does not submit again', async () => {
-  const { handle, requests, tabs } = setup({ replies: [...loginResponses(), json({ importId: 'result-123' }, 202)] })
+  const { handle, requests, tabs } = setup({ replies: [
+    ...loginResponses(), json({ importId: 'result-123' }, 202), json({ importId: 'result-123', status: 'QUEUED' }),
+  ] })
   await handle(loginMessage)
   const [first, second] = await Promise.all([handle(startMessage), handle(startMessage)])
   assert.deepEqual(second, first)
-  assert.deepEqual(await handle(startMessage), first)
   assert.equal(requests.length, 3)
+  const repeated = await handle(startMessage)
+  assert.equal(repeated.ok, true)
+  assert.equal(repeated.state.operation.importId, 'result-123')
+  assert.equal(repeated.state.operation.resultStatus, 'QUEUED')
+  assert.equal(requests.length, 4)
+  assert.equal(requests[3].method, 'GET')
   assert.equal(tabs.length, 1)
   await Promise.all([handle({ type: 'OPEN_RESULT' }), handle({ type: 'OPEN_RESULT' })])
-  assert.equal(requests.length, 3)
+  assert.equal(requests.length, 4)
   assert.equal(tabs.length, 2)
+})
+
+test('selecting the same notice after a retriable server failure starts a new import', async () => {
+  const code = 'PROVIDER_UNAVAILABLE'
+  const notice = { noticeNumber: candidates[0].noticeNumber.toLowerCase(), officialRevision: '003' }
+  const selection = { type: 'START_IMPORT', candidates: [notice] }
+  const { handle, requests, tabs } = setup({ replies: [
+    ...loginResponses(), json({ importId: 'result-123' }, 202),
+    json({ importId: 'result-123', status: 'FAILED', failure: { code, retryable: true },
+      items: [{ noticeNumber: candidates[0].noticeNumber, officialRevision: '003', outcome: 'FAILED', reasonCode: code }] }),
+    json({ importId: 'result-456' }, 202),
+  ] })
+  await handle(loginMessage)
+  assert.equal((await handle(selection)).state.operation.importId, 'result-123')
+  const retried = await handle(selection)
+  assert.equal(retried.ok, true)
+  assert.equal(retried.state.operation.importId, 'result-456')
+  const [first, lookup, second] = requests.slice(2)
+  assert.equal(requests.length, 5)
+  assert.equal(lookup.url, `${settings.apiBaseUrl}tracked-notice-imports/result-123`)
+  assert.equal(lookup.method, 'GET')
+  assert.equal(lookup.headers.get('Authorization'), 'Bearer private-token-1')
+  assert.equal(lookup.headers.has('Idempotency-Key'), false)
+  assert.equal(second.method, 'POST')
+  assert.equal(second.body, first.body)
+  assert.equal(first.headers.get('Idempotency-Key'), 'key-1')
+  assert.equal(second.headers.get('Idempotency-Key'), 'key-2')
+  assert.equal(tabs.length, 2)
+  assert.match(tabs[1], /importId=result-456$/u)
+})
+
+test('retrying a partial failure sends only matching failed items and remembers the original selection', async () => {
+  const permanent = { noticeNumber: 'R26BK00000003', officialRevision: '002' }
+  const selection = { type: 'START_IMPORT', candidates: [...candidates, permanent] }
+  const code = 'PROVIDER_UNAVAILABLE'
+  const { handle, requests } = setup({ replies: [
+    ...loginResponses(), json({ importId: 'result-123' }, 202),
+    json({ importId: 'result-123', status: 'PARTIAL_FAILED', failure: { code, retryable: true }, items: [
+      { noticeNumber: candidates[0].noticeNumber, officialRevision: '004', outcome: 'TRACKED' },
+      { noticeNumber: candidates[1].noticeNumber, officialRevision: '001', outcome: 'FAILED', reasonCode: code },
+      { noticeNumber: permanent.noticeNumber, outcome: 'FAILED', reasonCode: 'PROVIDER_AUTH_REJECTED' },
+    ] }),
+    json({ importId: 'result-456' }, 202),
+    json({ importId: 'result-456', status: 'RUNNING' }),
+  ] })
+  await handle(loginMessage)
+  await handle(selection)
+  const retried = await handle(retryMessage)
+  assert.equal(retried.ok, true)
+  assert.equal(retried.state.operation.importId, 'result-456')
+  assert.equal(retried.state.operation.candidateCount, 1)
+  assert.deepEqual(JSON.parse(requests[4].body), { candidates: [candidates[1]] })
+  assert.equal(requests[4].headers.get('Idempotency-Key'), 'key-2')
+
+  const repeated = await handle(selection)
+  assert.equal(repeated.state.operation.importId, 'result-456')
+  assert.equal(repeated.state.operation.resultStatus, 'RUNNING')
+  assert.equal(requests.length, 6)
+  assert.equal(requests[5].method, 'GET')
+  assert.equal(requests[5].url, `${settings.apiBaseUrl}tracked-notice-imports/result-456`)
+})
+
+test('an interrupted new attempt reuses its own key without looking up the old import again', async () => {
+  const notice = candidates[0]
+  const code = 'PROVIDER_UNAVAILABLE'
+  const { handle, requests } = setup({ replies: [
+    ...loginResponses(), json({ importId: '42' }, 202),
+    json({ importId: '42', status: 'FAILED', failure: { code, retryable: true },
+      items: [{ noticeNumber: notice.noticeNumber, outcome: 'FAILED', reasonCode: code }] }),
+    () => { throw new Error('disconnected before response') },
+    json({ importId: '43' }, 202),
+  ] })
+  await handle(loginMessage)
+  assert.equal((await handle({ type: 'START_IMPORT', candidates: [notice] })).state.operation.importId, '42')
+  const disconnected = await handle(retryMessage)
+  assert.equal(disconnected.state.operation.phase, 'retryable')
+  assert.equal(disconnected.error.code, 'NETWORK_ERROR')
+
+  const accepted = await handle(retryMessage)
+  assert.equal(accepted.state.operation.importId, '43')
+  const attempts = requests.slice(2)
+  assert.deepEqual(attempts.map(({ method }) => method), ['POST', 'GET', 'POST', 'POST'])
+  assert.deepEqual(attempts.map(({ headers }) => headers.get('Idempotency-Key')), ['key-1', null, 'key-2', 'key-2'])
+  assert.equal(attempts[2].body, attempts[3].body)
+})
+
+test('a completed import or permanent failure cannot be retried as a new import', async (t) => {
+  for (const status of ['COMPLETED', 'FAILED', 'PARTIAL_FAILED']) {
+    await t.test(status, async () => {
+      const code = 'PROVIDER_AUTH_REJECTED'
+      const failure = status === 'COMPLETED' ? null : { code, retryable: false }
+      const { handle, requests, tabs } = setup({ replies: [
+        ...loginResponses(), json({ importId: 'result-123' }, 202),
+        json({ importId: 'result-123', status, failure, items: candidates.map(({ noticeNumber }, i) => ({
+          noticeNumber,
+          outcome: status === 'COMPLETED' || (status === 'PARTIAL_FAILED' && i === 0) ? 'TRACKED' : 'FAILED',
+          reasonCode: code,
+        })) }),
+      ] })
+      await handle(loginMessage)
+      await handle(startMessage)
+      const result = await handle(retryMessage)
+      assert.equal(result.state.operation.importId, 'result-123')
+      assert.equal(result.state.operation.resultStatus, status)
+      assert.equal(requests.length, 4)
+      assert.equal(requests[3].method, 'GET')
+      assert.equal(tabs.length, 1)
+    })
+  }
+})
+
+test('an uncertain lookup does not replace the persisted accepted import', async (t) => {
+  const code = 'PROVIDER_UNAVAILABLE'
+  const failed = { status: 'FAILED', failure: { code, retryable: true } }
+  const rejectedLookups = {
+    'wrong result ID': json({ ...failed, importId: 'not-owned' }),
+    'invalid response body': new Response('unavailable', { status: 200 }),
+    'unrecognized status': json({ importId: 'result-123', status: 'UNKNOWN' }),
+    'misaligned items': json({ ...failed, importId: 'result-123', items: [
+      { noticeNumber: candidates[1].noticeNumber, outcome: 'FAILED', reasonCode: code },
+      { noticeNumber: candidates[0].noticeNumber, outcome: 'FAILED', reasonCode: code },
+    ] }),
+    'network failure': () => { throw new Error('temporary connection failure') },
+  }
+  for (const [message, reply] of Object.entries(rejectedLookups)) {
+    await t.test(message, async () => {
+      const { handle, requests, tabs, sessionStorage } = setup({ replies: [
+        ...loginResponses(), json({ importId: 'result-123' }, 202), reply,
+      ] })
+      await handle(loginMessage)
+      await handle(startMessage)
+      const checked = await handle(retryMessage)
+      assert.equal(checked.state.operation.phase, 'accepted')
+      assert.equal(checked.state.operation.importId, 'result-123')
+      const [{ operation }] = Object.values(sessionStorage.snapshot())
+      assert.equal(operation.key, 'key-1')
+      assert.equal(requests.length, 4)
+      assert.equal(requests[3].method, 'GET')
+      assert.equal(tabs.length, 1)
+    })
+  }
+})
+
+test('a rejected refresh during result lookup lets the same account retry after signing in', async () => {
+  const code = 'PROVIDER_UNAVAILABLE'
+  const { handle, requests } = setup({ replies: [
+    ...loginResponses(), json({ importId: 'result-123' }, 202),
+    new Response(null, { status: 401 }), new Response(null, { status: 401 }),
+    ...loginResponses('user-1', 'private-token-2'),
+    json({ importId: 'result-123', status: 'FAILED', failure: { code, retryable: true }, items: candidates.map(({ noticeNumber }) => ({
+      noticeNumber, outcome: 'FAILED', reasonCode: code,
+    })) }),
+    json({ importId: 'result-456' }, 202),
+  ] })
+  await handle(loginMessage)
+  await handle(startMessage)
+
+  const expired = await handle(retryMessage)
+  assert.equal(expired.error.code, 'AUTH_REQUIRED')
+  assert.equal(expired.state.session, null)
+  assert.equal(expired.state.operation.phase, 'accepted')
+  assert.equal(expired.state.operation.importId, 'result-123')
+  assert.equal((await handle(retryMessage)).error.code, 'AUTH_REQUIRED')
+  assert.equal(requests.length, 5)
+  assert.equal(requests[3].method, 'GET')
+  assert.equal(requests[4].url, `${settings.apiBaseUrl}auth/refresh`)
+
+  assert.equal((await handle(loginMessage)).state.operation.importId, 'result-123')
+  const retried = await handle(retryMessage)
+  assert.equal(retried.state.operation.importId, 'result-456')
+  assert.equal(requests.length, 9)
+  assert.equal(requests[7].method, 'GET')
+  assert.equal(requests[7].headers.get('Authorization'), 'Bearer private-token-2')
+  assert.equal(requests[8].headers.get('Authorization'), 'Bearer private-token-2')
+  assert.equal(requests[8].headers.get('Idempotency-Key'), 'key-2')
 })
 
 test('an accepted result remains available after the automatic tab open fails', async () => {
