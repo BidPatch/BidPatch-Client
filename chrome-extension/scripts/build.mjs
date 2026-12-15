@@ -5,7 +5,7 @@ import { DEMO_API_BASE_URL } from '../extension/demo-data.mjs'
 import { SETTINGS } from '../extension/settings.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const commonAssets = ['background.mjs', 'import-service.mjs', 'popup.html', 'popup.css', 'popup.mjs', 'web-bridge.js']
+const commonAssets = ['background.mjs', 'import-service.mjs', 'popup.html', 'popup.css', 'popup.mjs']
 const localHosts = ['localhost', '127.0.0.1']
 
 function parseBase(value, name) {
@@ -61,6 +61,11 @@ export async function build({ demo = false, outputRoot = root, env = process.env
   for (const file of [...commonAssets, demo ? 'demo-data.mjs' : 'read-bids.js']) {
     await copyFile(join(source, file), join(output, file))
   }
+  const bridge = await readFile(join(source, 'web-bridge.js'), 'utf8')
+  const configuredBridge = bridge
+    .replace("'__BIDPATCH_BRIDGE_BASE__'", JSON.stringify(configuration.settings.webBaseUrl))
+    .replace('__BIDPATCH_BRIDGE_MODE__', demo ? 'demo' : 'live')
+  await writeFile(join(output, 'web-bridge.js'), configuredBridge)
   await writeFile(join(output, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
   await writeFile(join(output, 'settings.mjs'), `export const SETTINGS = Object.freeze(${JSON.stringify(configuration.settings, null, 2)})\n`)
   return folder

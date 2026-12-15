@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const test = require('node:test');
-const {runInNewContext} = require('node:vm');
+const {createContext, runInContext} = require('node:vm');
 const {scanPage} = require('../extension/read-bids.js');
 
 class Element {
@@ -62,6 +62,7 @@ function createPage(children, {url = 'https://www.g2b.go.kr/', title = '나라�
   const page = {
     location: new URL(url),
     title,
+    body: root,
     defaultView: {
       getComputedStyle(node) {
         return {display: node.attributes.display ?? 'block', visibility: node.attributes.visibility ?? 'visible'};
@@ -115,25 +116,146 @@ test('reads labeled fields only, handles reordered HTML columns and keeps leadin
   });
 });
 
-test('uses a combined number and revision field and omits uncertain or conflicting revisions', () => {
+test('normalizes labeled revisions and omits rows with contradictory or malformed revisions', () => {
   const bids = table(['입찰공고번호 (차수)', '입찰회차', '입찰공고차수'], [
     row(['R26BK01234567-000', '999', '']),
     row(['002026000115 (002)', '999', '003']),
     row(['R26BK07654321', '008', '']),
     row(['읽을 수 없는 값', '005', '005']),
+    row(['R26BK01111111', '999', '2']),
+    row(['R26BK02222222', '999', '02']),
+    row(['R26BK03333333', '999', '002차']),
+    row(['R26BK04444444', '999', '차수 002']),
+    row(['R26BK05555555 (2차)', '999', '02']),
+    row(['R26BK06666666', '999', '2 또는 3']),
   ]);
-  assert.deepEqual(scanPage(createPage([bids], {title: '나라장터 | 나의투찰내역'})), {
+  assert.deepEqual(scanPage(createPage([heading(), bids], {title: '나라장터 | 나의투찰내역'})), {
     status: 'READY',
     candidates: [
       {noticeNumber: 'R26BK01234567', officialRevision: '000'},
-      {noticeNumber: '002026000115'},
       {noticeNumber: 'R26BK07654321'},
+      {noticeNumber: 'R26BK01111111', officialRevision: '002'},
+      {noticeNumber: 'R26BK02222222', officialRevision: '002'},
+      {noticeNumber: 'R26BK03333333', officialRevision: '002'},
+      {noticeNumber: 'R26BK04444444', officialRevision: '002'},
+      {noticeNumber: 'R26BK05555555', officialRevision: '002'},
     ],
-    skipped: 1,
+    skipped: 3,
+    skippedRevisions: 2,
   });
 });
 
-test('uses ARIA column positions and excludes hidden rows or cells', () => {
+test('keeps HTML header and body spans in logical columns and rejects a revision as a notice number', () => {
+  const bids = element('table', {},
+    element('thead', {},
+      row([element('th', {rowspan: '2'}, '업체 구분'), element('th', {colspan: '2'}, '입찰 정보')]),
+      row([element('th', {}, '공고번호'), element('th', {}, '공고차수')]),
+    ),
+    element('tbody', {},
+      row([element('td', {rowspan: '0'}, '참여'), 'R26BK01234567', '001']),
+      row(['R26BK07654321', '002']),
+      row(['002', '003']),
+    ),
+    element('tbody', {}, row(['별도 묶음', 'R26BK03333333', '004'])),
+  );
+  assert.deepEqual(scanPage(createPage([heading(), bids])), {
+    status: 'READY', candidates: [
+      {noticeNumber: 'R26BK01234567', officialRevision: '001'},
+      {noticeNumber: 'R26BK07654321', officialRevision: '002'},
+      {noticeNumber: 'R26BK03333333', officialRevision: '004'},
+    ], skipped: 1,
+  });
+});
+
+test('respects ARIA spans and explicit row indexes in sparse grids', () => {
+  const cell = (role, text, attributes = {}) => element('div', {role, ...attributes}, text);
+  const grid = element('div', {role: 'grid'},
+    element('div', {role: 'row', 'aria-rowindex': '1'},
+      cell('columnheader', '업체'), cell('columnheader', '공고번호'), cell('columnheader', '공고차수'),
+    ),
+    element('div', {role: 'row', 'aria-rowindex': '5'},
+      cell('gridcell', '투찰', {'aria-rowspan': '4'}), cell('gridcell', 'R26BK01111111'), cell('gridcell', '001'),
+    ),
+    element('div', {role: 'row', 'aria-rowindex': '8', display: 'contents'},
+      cell('gridcell', 'R26BK02222222'), cell('gridcell', '002'),
+    ),
+    element('div', {role: 'row', 'aria-rowindex': '10'},
+      cell('gridcell', '투찰'), cell('gridcell', 'R26BK03333333'), cell('gridcell', '003'),
+    ),
+  );
+  assert.deepEqual(scanPage(createPage([heading(), grid])), {
+    status: 'READY', candidates: [
+      {noticeNumber: 'R26BK01111111', officialRevision: '001'},
+      {noticeNumber: 'R26BK02222222', officialRevision: '002'},
+      {noticeNumber: 'R26BK03333333', officialRevision: '003'},
+    ], skipped: 0,
+  });
+});
+
+test('scopes bid tables and loading or empty statuses to the recognized region', () => {
+  const interest = table(['공고번호'], [row(['R26BK07654321'])]);
+  const adjacent = element('aside', {}, heading('관심 공고'), interest);
+  const preparing = element('main', {}, heading(), '투찰 목록 준비 중');
+  assert.equal(scanPage(createPage([preparing, adjacent])).status, 'UNSUPPORTED');
+  assert.equal(scanPage(createPage([heading(), heading('관심 공고'), interest])).status, 'UNSUPPORTED');
+  assert.equal(scanPage(createPage([interest], {title: '나라장터 | 나의투찰내역'})).status, 'UNSUPPORTED');
+  const unrelatedNoticeTitle = table(['공고번호'], [row([element('td', {}, heading())])]);
+  assert.equal(scanPage(createPage([unrelatedNoticeTitle, interest])).status, 'WRONG_PAGE');
+
+  const tab = element('div', {role: 'tab', 'aria-selected': 'true', 'aria-controls': 'my-bids'}, '나의투찰내역');
+  const pane = element('section', {id: 'my-bids', role: 'tabpanel'},
+    element('span', {role: 'status'}, '조회된 투찰 내역이 없습니다.'));
+  assert.equal(scanPage(createPage([tab, pane, adjacent])).status, 'EMPTY');
+});
+
+test('a result heading, nested section and a row header in tbody preserve the selected bid', () => {
+  const bids = () => table(['공고명', '입찰공고번호', '공고차수'], [
+    row([element('th', {}, 'DB 구축'), 'R26BK00123456', '002']),
+  ]);
+  const result = () => element('h2', {}, '조회 결과');
+  for (const content of [
+    [heading(), bids()],
+    [element('main', {}, heading(), result(), bids())],
+    [element('main', {}, heading(), element('section', {}, bids()))],
+    [element('main', {}, heading(), element('section', {'aria-labelledby': 'results'},
+      element('h2', {id: 'results'}, '조회 결과'), bids()))],
+    [element('div', {role: 'tab', 'aria-selected': 'true', 'aria-controls': 'mine'}, '나의투찰내역'),
+      element('section', {id: 'mine', role: 'tabpanel'}, result(), bids())],
+  ]) {
+    assert.deepEqual(scanPage(createPage(content)).candidates,
+      [{noticeNumber: 'R26BK00123456', title: 'DB 구축', officialRevision: '002'}]);
+  }
+});
+
+test('unrelated regions, a sibling screen and a hidden document cannot supply candidates', () => {
+  const other = () => table(['공고번호'], [row(['R26BK07654321'])]);
+  for (const content of [
+    element('section', {'aria-label': '관심 공고'}, other()),
+    element('section', {}, element('h2', {}, '관심 공고'), other()),
+    element('aside', {}, other()),
+    element('section', {}, element('div', {role: 'dialog'}, other())),
+    table(['공고번호'], [row(['R26BK07654321'])], {'aria-label': '관심 공고'}),
+    element('table', {}, element('caption', {}, '관심 공고'),
+      element('thead', {}, row([element('th', {}, '공고번호')])), element('tbody', {}, row(['R26BK07654321']))),
+  ]) {
+    const page = createPage([element('main', {}, heading(), content)]);
+    assert.equal(scanPage(page).status, 'UNSUPPORTED');
+  }
+  assert.equal(scanPage(createPage([heading(), heading('조회 결과'), other()])).status, 'UNSUPPORTED');
+  const page = createPage([heading(), other()]);
+  page.visibilityState = 'hidden';
+  assert.equal(scanPage(page).status, 'WRONG_PAGE');
+});
+
+test('does not guess columns when header and body use unrelated tables or have duplicate labels', () => {
+  const headerOnly = table(['공고번호', '공고차수'], []);
+  const bodyOnly = element('table', {}, element('tbody', {}, row(['R26BK01111111', '002'])));
+  assert.equal(scanPage(createPage([heading(), headerOnly, bodyOnly])).status, 'UNSUPPORTED');
+  const ambiguous = table(['공고번호', '공고번호', '공고차수'], [row(['R26BK01111111', 'R26BK02222222', '002'])]);
+  assert.equal(scanPage(createPage([heading(), ambiguous])).status, 'UNSUPPORTED');
+});
+
+test('uses ARIA column positions and skips a row whose known revision is hidden', () => {
   const roleCell = (role, index, text, attributes = {}) =>
     element('div', {role, 'aria-colindex': String(index), ...attributes}, text);
   const visibleBid = element('div', {role: 'row'},
@@ -141,16 +263,17 @@ test('uses ARIA column positions and excludes hidden rows or cells', () => {
     roleCell('gridcell', 6, 'R26BK01111111'),
   );
   const hiddenBid = element('div', {role: 'row', display: 'none'}, roleCell('gridcell', 6, 'R26BK02222222'));
+  const bidWithoutRevision = element('div', {role: 'row'}, roleCell('gridcell', 4, ''), roleCell('gridcell', 6, 'R26BK03333333'));
   const grid = element('div', {role: 'grid'},
     element('div', {role: 'rowgroup'}, element('div', {role: 'row'},
       roleCell('columnheader', 4, '공고차수'), roleCell('columnheader', 6, '공고번호')
     )),
-    element('div', {role: 'rowgroup'}, visibleBid, hiddenBid),
+    element('div', {role: 'rowgroup'}, visibleBid, hiddenBid, bidWithoutRevision),
   );
   const activeTab = element('div', {role: 'tab', 'aria-selected': 'true'}, '나의투찰내역');
 
   assert.deepEqual(scanPage(createPage([activeTab, grid])), {
-    status: 'READY', candidates: [{noticeNumber: 'R26BK01111111'}], skipped: 0,
+    status: 'READY', candidates: [{noticeNumber: 'R26BK03333333'}], skipped: 1, skippedRevisions: 1,
   });
 });
 
@@ -211,9 +334,13 @@ test('uses a visible same-origin frame and ignores hidden or different-origin fr
 
 test('the Chrome-injected script returns its result directly', () => {
   const source = readFileSync(require.resolve('../extension/read-bids.js'), 'utf8');
-  const page = createPage([heading(), table(['공고번호'], [row(['R26BK01234567-001'])])], {url: 'https://g2b.go.kr/'});
-  const result = runInNewContext(source, {document: page});
+  const makePage = () => createPage([heading(), table(['공고번호'], [row(['R26BK01234567-001'])])], {url: 'https://g2b.go.kr/'});
+  const context = createContext({document: makePage()});
+  const result = runInContext(source, context);
   assert.deepEqual(JSON.parse(JSON.stringify(result)), {
-    status: 'READY', candidates: [{noticeNumber: 'R26BK01234567', officialRevision: '001'}], skipped: 0,
+    status: 'READY', candidates: [{noticeNumber: 'R26BK01234567', officialRevision: '001'}], skipped: 0, viewContext: '1',
   });
+  assert.equal(runInContext(source, context).viewContext, result.viewContext);
+  context.document = makePage();
+  assert.notEqual(runInContext(source, context).viewContext, result.viewContext);
 });

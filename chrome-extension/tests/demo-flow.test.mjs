@@ -88,7 +88,7 @@ test('demo popup registers the selected fixture and passes its result ID to the 
   await field('start-import').emit('click')
 
   const noticeNumber = DEMO_CANDIDATES[1].noticeNumber
-  assert.equal(activeTabReads, 0)
+  assert.equal(activeTabReads, 1)
   assert.deepEqual(sent.find((message) => message.type === 'START_IMPORT').candidates, [{ noticeNumber }])
   assert.equal(tabs.length, 1)
   const [route, query] = new URL(tabs[0]).hash.slice(1).split('?')

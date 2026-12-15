@@ -40,13 +40,14 @@
         <p id="connection-error" class="error" role="alert" hidden></p>
       </section>
 
-      <section class="panel" aria-labelledby="notice-heading">
+      <section id="notice-panel" class="panel" aria-labelledby="notice-heading">
         <div class="heading-row">
           <h2 id="notice-heading">현재 페이지의 공고</h2>
           <button id="read-again" class="quiet" type="button">다시 읽기</button>
         </div>
         <p id="notice-status" class="status" role="status">현재 탭을 읽고 있습니다.</p>
         <p id="skipped" class="status" hidden></p>
+        <p id="selection-limit" class="status" role="status" hidden></p>
         <button id="open-g2b" class="secondary" type="button" hidden>나라장터 열기</button>
         <fieldset id="notice-fieldset" hidden>
           <legend class="visually-hidden">가져올 공고 선택</legend>
@@ -61,6 +62,7 @@
         <h2 id="result-heading">가져오기 상태</h2>
         <p id="operation-status" role="status"></p>
         <p id="operation-error" class="error" role="alert" hidden></p>
+        <ul id="retry-items" class="notice-list" aria-label="다시 가져올 공고" hidden></ul>
         <div class="actions">
           <button id="retry" class="secondary" type="button" hidden>같은 요청 다시 보내기</button>
           <button id="open-result" class="secondary" type="button" hidden>BidPatch에서 결과 보기</button>

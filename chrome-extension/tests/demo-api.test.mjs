@@ -46,9 +46,13 @@ test('demo notices follow the real extension transport and appear only when sele
   const beforeImport = await api(request('tracked-notices', { token: webToken }))
   assert.deepEqual(await beforeImport.json(), { items: [], nextCursor: null })
 
-  assert.equal((await extension.handle({ type: 'LOGIN', ...credentials })).ok, true)
+  const loginResult = await extension.handle({ type: 'LOGIN', ...credentials })
+  assert.equal(loginResult.ok, true)
+  const { user, sessionId } = loginResult.state.session
   const selected = DEMO_CANDIDATES[0]
-  const imported = await extension.handle({ type: 'START_IMPORT', candidates: [selected] })
+  const imported = await extension.handle({
+    type: 'START_IMPORT', expectedUserId: user.id, expectedSessionId: sessionId, candidates: [selected],
+  })
   assert.equal(imported.ok, true)
   assert.equal(imported.state.operation.phase, 'accepted')
   const url = new URL(tabUrls[0])
