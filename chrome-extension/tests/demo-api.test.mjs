@@ -103,6 +103,24 @@ test('an import key can be replayed safely but cannot be reused for a different 
   assert.equal((await list.json()).items.length, 2)
 })
 
+test('the demo can refresh the latest login and logout revokes both clients', async () => {
+  const api = createDemoApi()
+  const signIn = async () => (await api(request('auth/login', { method: 'POST', body: credentials }))).json()
+  const refresh = (refreshToken) => api(request('auth/refresh', { method: 'POST', body: { refreshToken } }))
+  const first = await signIn()
+  const second = await signIn()
+  assert.equal((await refresh(first.refreshToken)).status, 401)
+  assert.equal((await api(request('users/me', { token: first.accessToken }))).status, 200)
+  const renewed = await refresh(second.refreshToken)
+  assert.equal(renewed.status, 200)
+  const { accessToken, refreshToken } = await renewed.json()
+  assert.equal(refreshToken, undefined)
+  assert.notEqual(accessToken, second.accessToken)
+  assert.equal((await api(request('auth/logout', { method: 'POST', token: accessToken }))).status, 204)
+  assert.equal((await api(request('users/me', { token: first.accessToken }))).status, 401)
+  assert.equal((await refresh(second.refreshToken)).status, 401)
+})
+
 test('localhost React and the Chrome extension get CORS while unrelated sites are rejected', async () => {
   const api = createDemoApi()
   for (const origin of [webOrigin, extensionOrigin]) {

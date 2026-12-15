@@ -30,8 +30,9 @@ test('popup messages hand selected notices through the worker to the React impor
   context.mock.method(globalThis, 'fetch', async (url, options) => {
     requests.push({ url, ...options })
     if (url.endsWith('/auth/login')) {
-      return Response.json({ user, accessToken: 'sample-token', expiresAt: new Date(Date.now() + 60_000).toISOString() })
+      return Response.json({ accessToken: 'sample-token', refreshToken: 'sample-refresh', expiresAt: new Date(Date.now() + 60_000).toISOString() })
     }
+    if (url.endsWith('/users/me')) return Response.json({ user })
     return Response.json({ importId: 'imp_01', status: 'QUEUED' }, {
       status: 202,
       headers: { Location: '/api/v1/tracked-notice-imports/imp_01' },
@@ -55,8 +56,11 @@ test('popup messages hand selected notices through the worker to the React impor
   assert.equal(signedIn.ok, true)
   assert.deepEqual(signedIn.state.session.user, user)
   assert.equal('accessToken' in signedIn.state.session, false)
+  assert.equal('refreshToken' in signedIn.state.session, false)
   assert.equal(requests[0].url, 'http://localhost:8080/api/v1/auth/login')
   assert.equal(requests[0].headers.has('X-BidPatch-Client'), false)
+  assert.equal(requests[1].url, 'http://localhost:8080/api/v1/users/me')
+  assert.equal(requests[1].headers.get('Authorization'), 'Bearer sample-token')
 
   const imported = await send({ type: 'START_IMPORT', candidates: [
     { noticeNumber: 'R26BK01503660', officialRevision: '001', title: '화면에만 표시되는 공고명' },
@@ -64,7 +68,7 @@ test('popup messages hand selected notices through the worker to the React impor
   assert.equal(imported.ok, true)
   assert.equal(imported.state.operation.phase, 'accepted')
   assert.equal(imported.state.operation.importId, 'imp_01')
-  const post = requests[1]
+  const post = requests[2]
   assert.equal(post.url, 'http://localhost:8080/api/v1/tracked-notice-imports')
   assert.equal(post.method, 'POST')
   assert.equal(post.credentials, 'omit')

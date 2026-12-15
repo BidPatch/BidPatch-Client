@@ -136,3 +136,31 @@ test('no latest version does not trigger nonexistent dependent resources', async
   assert.equal(row.phase, 'COLLECTING')
   assert.equal(row.revision, null)
 })
+
+test('public metadata is available before a document version is collected', async () => {
+  const bidDeadlineAt = '2026-12-25T01:00:00Z'
+  const client = {
+    detail: async () => ({
+      trackedNoticeId: 'tr',
+      noticeNumber: 'R1',
+      status: 'ACTIVE',
+      latestVersion: null,
+      collectionStatus: 'QUEUED',
+      publicMetadata: {
+        title: '정보시스템 유지관리',
+        officialRevision: '002',
+        noticeAgency: '조달청',
+        bidDeadlineAt,
+      },
+    }),
+  }
+  const row = await loadNotice(client, 'tr', new Set())
+  assert.equal(row.phase, 'COLLECTING')
+  assert.equal(row.title, '정보시스템 유지관리')
+  assert.equal(row.agency, '조달청')
+  assert.equal(row.revision, '002')
+  assert.equal(row.deadline, bidDeadlineAt)
+  assert.equal(row.versionId, undefined)
+  assert.equal(row.version, 0)
+  await assert.rejects(loadNotice(client, 'tr', new Set(), 'unavailable'), (e) => e.status === 404)
+})

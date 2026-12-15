@@ -50,12 +50,22 @@ function isPending(operation) {
   return operation?.phase === 'sending' || operation?.phase === 'retryable'
 }
 
-function readSession(value, now) {
-  const user = value?.user
+function readUser(user) {
   if (typeof user?.id !== 'string' || !user.id || typeof user.name !== 'string' || typeof user.email !== 'string') return null
-  if (typeof value.accessToken !== 'string' || !value.accessToken || /\s/u.test(value.accessToken)) return null
-  if (typeof value.expiresAt !== 'string' || !(Date.parse(value.expiresAt) > now)) return null
-  return { user: { id: user.id, name: user.name, email: user.email }, accessToken: value.accessToken, expiresAt: value.expiresAt }
+  return { id: user.id, name: user.name, email: user.email }
+}
+
+function isToken(value) {
+  return typeof value === 'string' && /^\S+$/u.test(value)
+}
+
+function readAccess(value) {
+  if (!isToken(value?.accessToken) || typeof value.expiresAt !== 'string' || !Number.isFinite(Date.parse(value.expiresAt))) return null
+  return { accessToken: value.accessToken, expiresAt: value.expiresAt }
+}
+
+function isSuccess(status) {
+  return status >= 200 && status < 300
 }
 
 function isImportId(value) {
@@ -86,8 +96,16 @@ export function createImportService({
     await storage.set({ [STORAGE_KEY]: state })
   }
 
+  function currentSession(value) {
+    const user = readUser(value?.user)
+    const access = readAccess(value)
+    const refreshToken = isToken(value?.refreshToken) ? value.refreshToken : null
+    if (!user || !access || (!refreshToken && Date.parse(access.expiresAt) <= now())) return null
+    return { user, ...access, refreshToken }
+  }
+
   function response(state, error) {
-    const session = readSession(state.session, now())
+    const session = currentSession(state.session)
     const operation = state.operation
     const interrupted = operation?.phase === 'sending' && !applyingImport
     return {
@@ -107,7 +125,7 @@ export function createImportService({
     }
   }
 
-  async function post(route, { body, accessToken, key, readJsonOn } = {}) {
+  async function request(route, { method = 'POST', body, accessToken, key, readJsonOn } = {}) {
     const headers = new Headers({ Accept: 'application/json' })
     if (body !== undefined) headers.set('Content-Type', 'application/json')
     if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
@@ -118,7 +136,7 @@ export function createImportService({
     try {
       const request = async () => {
         const reply = await fetchImpl(new URL(route, apiBase).href, {
-          method: 'POST', headers, body, signal: controller.signal,
+          method, headers, body, signal: controller.signal,
           credentials: 'omit', cache: 'no-store', redirect: 'error',
         })
         const data = readJsonOn?.(reply.status) ? await reply.json().catch(() => null) : null
@@ -142,17 +160,30 @@ export function createImportService({
     if (typeof email !== 'string' || !email.trim() || typeof password !== 'string' || !password) {
       return response(state, problem('INVALID_LOGIN'))
     }
-    const reply = await post('auth/login', {
+    const reply = await request('auth/login', {
       body: JSON.stringify({ email: email.trim(), password }),
-      readJsonOn: (status) => status >= 200 && status < 300,
+      readJsonOn: isSuccess,
     })
     if (reply.error) return response(state, reply.error)
     if (reply.status === 400 || reply.status === 401 || reply.status === 403) return response(state, problem('LOGIN_REJECTED'))
     if (reply.status === 429 || reply.status >= 500) return response(state, problem('SERVER_BUSY'))
 
-    const session = readSession(reply.data, now())
-    if (!session) return response(state, problem('INVALID_RESPONSE'))
+    const access = readAccess(reply.data)
+    const refreshToken = reply.data?.refreshToken
+    if (!access || Date.parse(access.expiresAt) <= now() || !isToken(refreshToken)) {
+      return response(state, problem('INVALID_RESPONSE'))
+    }
 
+    const profile = await request('users/me', {
+      method: 'GET', accessToken: access.accessToken, readJsonOn: isSuccess,
+    })
+    if (profile.error) return response(state, profile.error)
+    if (profile.status === 401 || profile.status === 403) return response(state, problem('AUTH_REQUIRED'))
+    if (profile.status === 429 || profile.status >= 500) return response(state, problem('SERVER_BUSY'))
+    const user = readUser(profile.data?.user)
+    if (!user) return response(state, problem('INVALID_RESPONSE'))
+
+    const session = { user, ...access, refreshToken }
     const savedOperation = state.operation?.userId === session.user.id ? state.operation : null
     const operation = savedOperation?.error?.code === 'AUTH_REQUIRED' ? { ...savedOperation, error: undefined } : savedOperation
     const next = { session, operation }
@@ -160,13 +191,41 @@ export function createImportService({
     return response(next)
   }
 
+  async function refresh(session) {
+    if (!session.refreshToken) return { session: null }
+    const reply = await request('auth/refresh', {
+      body: JSON.stringify({ refreshToken: session.refreshToken }), readJsonOn: isSuccess,
+    })
+    if (reply.error) return { session, error: reply.error }
+    if ([400, 401, 403].includes(reply.status)) return { session: null }
+    if (reply.status === 429 || reply.status >= 500) return { session, error: problem('SERVER_BUSY') }
+    const access = readAccess(reply.data)
+    if (!access || Date.parse(access.expiresAt) <= now()) return { session, error: problem('INVALID_RESPONSE') }
+    return { session: { ...session, ...access } }
+  }
+
+  async function withAccess(session, send) {
+    if (Date.parse(session.expiresAt) > now()) {
+      const reply = await send(session.accessToken)
+      if (reply.status !== 401) return { session, reply }
+    }
+
+    const renewed = await refresh(session)
+    if (renewed.error) return { session, reply: { error: renewed.error } }
+    if (!renewed.session) return { session: null, reply: { status: 401 } }
+    const reply = await send(renewed.session.accessToken)
+    return { session: reply.status === 401 ? null : renewed.session, reply }
+  }
+
   async function logout(state) {
-    const session = readSession(state.session, now())
+    const session = currentSession(state.session)
     if (session) {
-      const reply = await post('auth/logout', { accessToken: session.accessToken })
-      if (reply.error) return response(state, reply.error)
-      if (reply.status !== 401 && !(reply.status >= 200 && reply.status < 300)) {
-        return response(state, problem('LOGOUT_REJECTED'))
+      const result = await withAccess(session, (accessToken) => request('auth/logout', { accessToken }))
+      const { reply } = result
+      if (reply.error || (reply.status !== 401 && !isSuccess(reply.status))) {
+        const next = { ...state, session: result.session }
+        if (result.session !== session) await save(next)
+        return response(next, reply.error ?? problem('LOGOUT_REJECTED'))
       }
     }
     await save(EMPTY_STATE)
@@ -174,7 +233,7 @@ export function createImportService({
   }
 
   async function openResult(state) {
-    const session = readSession(state.session, now())
+    const session = currentSession(state.session)
     if (!session) return response(state, problem('AUTH_REQUIRED'))
     const operation = state.operation
     if (operation?.userId !== session.user.id || operation.phase !== 'accepted') {
@@ -206,10 +265,12 @@ export function createImportService({
     try {
       // Persist the key and serialized body before the request can reach Spring.
       await save(sending)
-      const reply = await post('tracked-notice-imports', {
-        body: operation.body, accessToken: session.accessToken, key: operation.key,
+      const result = await withAccess(session, (accessToken) => request('tracked-notice-imports', {
+        body: operation.body, accessToken, key: operation.key,
         readJsonOn: (status) => status === 202,
-      })
+      }))
+      sending.session = result.session
+      const { reply } = result
       if (reply.error) return await failure(sending, reply.error, { retryable: true })
       if (reply.status === 401) {
         return await failure(sending, problem('AUTH_REQUIRED'), { retryable: true, unauthenticated: true })
@@ -242,7 +303,7 @@ export function createImportService({
 
   async function start(state, selection) {
     if (!selection) return response(state, problem('INVALID_SELECTION'))
-    const session = readSession(state.session, now())
+    const session = currentSession(state.session)
     if (!session) return response(state, problem('AUTH_REQUIRED'))
     const operation = state.operation?.userId === session.user.id ? state.operation : null
     if (isPending(operation)) return response(state, problem('PRIOR_IMPORT_PENDING'))
@@ -252,7 +313,7 @@ export function createImportService({
   }
 
   async function retry(state) {
-    const session = readSession(state.session, now())
+    const session = currentSession(state.session)
     if (!session) return response(state, problem('AUTH_REQUIRED'))
     const operation = state.operation
     if (operation?.userId !== session.user.id || !isPending(operation)) {

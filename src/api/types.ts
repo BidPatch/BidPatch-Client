@@ -23,10 +23,17 @@ export interface Candidate {
   noticeNumber: string
   officialRevision?: string
 }
+export type ImportOutcome = 'TRACKED' | 'ALREADY_TRACKED' | 'SKIPPED_ENDED' | 'UNVERIFIED' | 'FAILED'
 export interface ImportResult {
   importId: string
-  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED'
-  items: { noticeNumber: string; outcome: string; trackedNoticeId?: string }[] | null
+  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'PARTIAL_FAILED' | 'FAILED'
+  items: {
+    noticeNumber: string
+    officialRevision?: string | null
+    outcome: ImportOutcome
+    trackedNoticeId?: string | null
+    reasonCode?: string | null
+  }[] | null
   failure?: Failure | null
 }
 export interface Attachment {
@@ -34,9 +41,7 @@ export interface Attachment {
   fileName: string
   sourceUrl?: string | null
 }
-export interface Version {
-  id: string
-  versionNumber: number
+export interface NoticeMetadata {
   officialRevision: string | null
   title: string
   bidDeadlineAt: string | null
@@ -44,8 +49,12 @@ export interface Version {
   noticeAgency?: string | null
   demandAgency?: string | null
   publishedAt?: string | null
-  collectedAt?: string | null
   sourceUrl?: string | null
+}
+export interface Version extends NoticeMetadata {
+  id: string
+  versionNumber: number
+  collectedAt?: string | null
   attachments?: Attachment[]
 }
 export interface Tracked {
@@ -54,6 +63,7 @@ export interface Tracked {
   trackedAt: string
   status: 'ACTIVE' | 'ENDED' | 'UNKNOWN'
   latestVersion: Version | null
+  publicMetadata?: NoticeMetadata | null
   collectionStatus?: Job
 }
 export interface NoticeProof {

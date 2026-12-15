@@ -220,7 +220,7 @@ export function useServer(
 
   async function lookupImport(value: string) {
     const result = await client.importResult(value)
-    if (result.status === 'COMPLETED') retry()
+    if (result.status === 'COMPLETED' || result.status === 'PARTIAL_FAILED') retry()
     return result
   }
   async function download(load: (client: Client) => Promise<Blob>, name: string) {

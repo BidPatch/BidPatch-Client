@@ -27,17 +27,20 @@ const emptyEvidence: Evidence = { file: '근거 미제공', location: '', excerp
 
 export function summary(row: Tracked): Notice {
   const version = row.latestVersion
+  const metadata = version ?? row.publicMetadata
   return {
     id: row.trackedNoticeId,
-    title: version?.title || row.noticeNumber,
+    title: metadata?.title || row.noticeNumber,
     number: row.noticeNumber,
     status: row.status,
-    agency: version?.noticeAgency || '기관 미확인',
-    revision: version?.officialRevision ?? null,
+    agency: metadata?.noticeAgency || '기관 미확인',
+    revision: metadata?.officialRevision ?? null,
     version: version?.versionNumber ?? 0,
     versionId: version?.id,
     previousRevision: null,
-    deadline: version?.bidDeadlineAt ?? null,
+    deadline: metadata?.bidDeadlineAt ?? null,
+    demandAgency: metadata?.demandAgency,
+    sourceUrl: safeLink(metadata?.sourceUrl),
     phase: row.collectionStatus === 'FAILED' ? 'FAILED' : 'COLLECTING',
     documents: [],
     changes: [],

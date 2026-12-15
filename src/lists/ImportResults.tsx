@@ -1,14 +1,24 @@
 import { useEffect, useEffectEvent, useState } from 'react'
-import type { ImportResult } from '../api/types'
+import type { ImportOutcome, ImportResult } from '../api/types'
 import type { Notice, ViewProps } from '../model'
 import { Badge, DetailButton } from './ListShared'
+import type { Tone } from './listModel'
 import styles from './Lists.module.css'
 
 const statusText = {
   QUEUED: '가져오기 대기 중',
   RUNNING: '공고 확인 중',
   COMPLETED: '가져오기 완료',
+  PARTIAL_FAILED: '일부 공고 가져오기 실패',
   FAILED: '가져오기 실패',
+}
+
+const outcomeDisplay: Record<ImportOutcome, { label: string; tone: Tone }> = {
+  TRACKED: { label: '추적 중', tone: 'green' },
+  ALREADY_TRACKED: { label: '이미 추적 중', tone: 'green' },
+  SKIPPED_ENDED: { label: '종료로 제외', tone: 'muted' },
+  UNVERIFIED: { label: '상태 미확인', tone: 'orange' },
+  FAILED: { label: '가져오기 실패', tone: 'orange' },
 }
 
 function example(notices: Notice[]): ImportResult {
@@ -94,33 +104,29 @@ export default function ImportResults({
             <strong>{statusText[data.status]}</strong>
             {live && <> · {data.importId}</>}
           </p>
-          {data.status === 'FAILED' && (
-            <p>{data.failure?.message || '확장 프로그램에서 다시 시도하세요.'}</p>
+          {(data.status === 'FAILED' || data.status === 'PARTIAL_FAILED') && (
+            <p>{data.failure?.message || '실패한 공고를 확장 프로그램에서 다시 시도하세요.'}</p>
           )}
           {(data.status === 'QUEUED' || data.status === 'RUNNING') && <p>잠시 후 다시 조회하세요.</p>}
           {data.status === 'COMPLETED' && !data.items?.length && <p>가져온 공고가 없습니다.</p>}
-          {data.items?.map(({ noticeNumber, outcome, trackedNoticeId }, index) => (
-            <div className={styles.importItem} key={noticeNumber + ':' + index}>
-              <Badge
-                tone={outcome === 'TRACKED' ? 'green' : outcome === 'SKIPPED_ENDED' ? 'muted' : 'orange'}
-              >
-                {outcome === 'TRACKED'
-                  ? '추적 중'
-                  : outcome === 'SKIPPED_ENDED'
-                    ? '종료로 제외'
-                    : '상태 미확인'}
-              </Badge>
-              {trackedNoticeId ? (
-                <DetailButton
-                  onClick={() => go({ page: 'detail', id: trackedNoticeId, tab: 'checklist' })}
-                >
-                  {noticeNumber}
-                </DetailButton>
-              ) : (
-                <span>{noticeNumber}</span>
-              )}
-            </div>
-          ))}
+          {data.items?.map(({ noticeNumber, officialRevision, outcome, trackedNoticeId }, index) => {
+            const { label, tone } = outcomeDisplay[outcome] ?? outcomeDisplay.UNVERIFIED
+            const noticeLabel = officialRevision ? `${noticeNumber} · ${officialRevision}차` : noticeNumber
+            return (
+              <div className={styles.importItem} key={noticeNumber + ':' + index}>
+                <Badge tone={tone}>{label}</Badge>
+                {trackedNoticeId ? (
+                  <DetailButton
+                    onClick={() => go({ page: 'detail', id: trackedNoticeId, tab: 'checklist' })}
+                  >
+                    {noticeLabel}
+                  </DetailButton>
+                ) : (
+                  <span>{noticeLabel}</span>
+                )}
+              </div>
+            )
+          })}
         </div>
       )}
     </div>

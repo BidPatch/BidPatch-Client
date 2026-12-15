@@ -49,7 +49,7 @@ npm run build
 | Spring API | `http://localhost:8080/api/v1/` |
 | React 웹 | `http://localhost:5173/` |
 
-React에서 실제 가져오기 결과를 조회하려면 `VITE_API_BASE_URL`에 같은 Spring API 주소를 설정하고 실행합니다.
+React에서 실제 가져오기 결과를 조회하려면 최신 서버 인증에 대응하는 웹 코드에서 `VITE_API_BASE_URL`에 같은 Spring API 주소를 설정합니다. [React 인증 연동 PR](https://github.com/BidPatch/BidPatch-Client/pull/8)
 
 팀 데모 주소를 쓰려면 두 주소를 지정해 다시 빌드합니다. 확장 프로그램의 네트워크 권한도 지정한 API 호스트에 맞춰 생성됩니다. React 주소가 경로를 포함하면 그 경로 아래 결과를 엽니다.
 
@@ -70,7 +70,8 @@ npm run build
 
 | 기능 | 연결 지점 |
 | --- | --- |
-| 확장 로그인 | `POST /api/v1/auth/login` · Spring의 Bearer 인증 |
+| 확장 로그인 | `POST /api/v1/auth/login`에서 토큰 발급 후 Bearer로 `GET /api/v1/users/me` 호출 |
+| 인증 갱신 | `POST /api/v1/auth/refresh` · 액세스 토큰이 만료되었거나 인증이 거절되면 리프레시 토큰으로 한 번 갱신 |
 | 공고 가져오기 | `POST /api/v1/tracked-notice-imports` · `Idempotency-Key` 헤더와 `candidates` 전송 |
 | 접수 응답 | `202 Accepted`의 `importId` 사용 |
 | 결과 화면 | `#/notices?importId=…` · React가 `GET /api/v1/tracked-notice-imports/{importId}` 호출 |
@@ -83,15 +84,17 @@ npm run build
 }
 ```
 
-나라장터 화면을 읽을 권한은 사용자가 해당 탭에서 확장을 열 때 부여됩니다. 공고명은 선택 화면에만 쓰며, Spring에 보내는 항목은 공고번호와 확인한 차수입니다. BidPatch 접근 토큰은 브라우저의 확장 세션 저장소에 보관합니다. 전송 응답이 끊긴 요청은 같은 계정에서 기존 `Idempotency-Key`로 재시도합니다.
+나라장터 화면을 읽을 권한은 사용자가 해당 탭에서 확장을 열 때 부여됩니다. 공고명은 선택 화면에만 쓰며, Spring에 보내는 항목은 공고번호와 확인한 차수입니다. BidPatch 토큰은 브라우저의 확장 세션 저장소에 보관합니다. 인증 토큰을 갱신하거나 응답이 끊긴 요청을 다시 보낼 때는 같은 계정에서 기존 `Idempotency-Key`와 요청 본문을 사용합니다.
+
+서버는 계정별 최신 리프레시 토큰 한 개를 유지합니다. 웹과 확장에서 같은 계정으로 따로 로그인하면 먼저 로그인한 쪽은 액세스 토큰 만료 후 다시 로그인할 수 있습니다. 로그아웃하면 서버에서 해당 계정의 토큰을 폐기합니다.
 
 웹에서 확장으로 보내는 실행 요청에는 요청 ID와 실행 모드가 들어갑니다. 확장은 빌드에 지정된 React 출처와 경로에서 들어온 요청을 확인한 뒤 화면을 엽니다. 다시 빌드한 뒤에는 크롬 확장 목록의 새로고침과 React 탭 새로고침을 한 번씩 실행합니다.
 
-- [Spring 로그인 구현](https://github.com/BidPatch/BidPatch-Server/blob/3a74013148e88c6a2c2ed0b28b319f0487fd9afb/src/main/java/com/bidpatch/server/user/controller/LoginController.java#L40-L60)
+- [Spring 로그인·프로필 구현](https://github.com/BidPatch/BidPatch-Server/blob/e523507a7704591d607d69151da809c44c464e6a/src/main/java/com/bidpatch/server/user/controller/UserController.java#L40-L58)
 - [웹의 API 연동과 가져오기 결과 조회](../docs/api.md)
 
 ## 팀 환경에서 확인할 항목
 
 - 실제 로그인 상태의 나라장터 화면에서 목록, 페이지 이동, 공고번호와 차수 표시를 확인합니다. 화면 구성을 인식할 수 없는 경우 확장 팝업에 상태가 표시됩니다.
 - 팀 Spring에서 가져오기 `POST`와 결과 조회 `GET`을 제공하고, 같은 환경의 React 웹에서 `importId`로 결과 화면을 열어 등록 상태를 확인합니다.
-- Spring 응답이 `Invalid CORS request`이면 `chrome://extensions`에 표시되는 확장 ID를 확인합니다. 팀 Spring의 `BIDPATCH_API_ORIGINS`에 해당 `chrome-extension://<확장 ID>`를 등록할 수 있습니다. [Spring Origin 설정](https://github.com/BidPatch/BidPatch-Server/blob/3a74013148e88c6a2c2ed0b28b319f0487fd9afb/src/main/java/com/bidpatch/server/user/security/ApiSecurity.java#L28-L40)
+- Spring 응답이 `Invalid CORS request`이면 `chrome://extensions`에 표시되는 확장 ID를 확인합니다. 팀 Spring의 `BIDPATCH_API_ORIGINS`에 해당 `chrome-extension://<확장 ID>`를 등록할 수 있습니다. [Spring Origin 설정](https://github.com/BidPatch/BidPatch-Server/blob/e523507a7704591d607d69151da809c44c464e6a/src/main/java/com/bidpatch/server/user/security/ApiSecurity.java#L27-L40)

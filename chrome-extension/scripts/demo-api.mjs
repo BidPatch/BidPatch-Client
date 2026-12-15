@@ -80,6 +80,14 @@ export function createDemoApi({ webOrigin = 'http://localhost:5173' } = {}) {
   const imports = new Map()
   const importKeys = new Map()
   const tracked = new Map()
+  let refreshSession = null
+
+  function issueAccessToken() {
+    const accessToken = randomUUID()
+    const expires = Date.now() + SESSION_MS
+    sessions.set(accessToken, expires)
+    return { accessToken, expiresAt: new Date(expires).toISOString() }
+  }
 
   return async function demoApi(request) {
     const url = new URL(request.url)
@@ -103,10 +111,16 @@ export function createDemoApi({ webOrigin = 'http://localhost:5173' } = {}) {
     if (method === 'POST' && route === '/api/v1/auth/login') {
       const credentials = await request.json().catch(() => null)
       if (credentials?.email !== email || credentials?.password !== password) return error(401, 'AUTH_REQUIRED')
-      const accessToken = randomUUID()
-      const expires = Date.now() + SESSION_MS
-      sessions.set(accessToken, expires)
-      return json({ user, accessToken, expiresAt: new Date(expires).toISOString() })
+      refreshSession = { token: randomUUID(), expires: Date.now() + 7 * DAY_MS }
+      // Keep the user field for older web demo builds.
+      return json({ user, ...issueAccessToken(), refreshToken: refreshSession.token })
+    }
+    if (method === 'POST' && route === '/api/v1/auth/refresh') {
+      const credentials = await request.json().catch(() => null)
+      if (!refreshSession || credentials?.refreshToken !== refreshSession.token || refreshSession.expires <= Date.now()) {
+        return error(401, 'AUTH_REQUIRED')
+      }
+      return json(issueAccessToken())
     }
 
     const token = request.headers.get('authorization')?.match(/^Bearer (\S+)$/i)?.[1]
@@ -115,7 +129,8 @@ export function createDemoApi({ webOrigin = 'http://localhost:5173' } = {}) {
       return error(401, 'AUTH_REQUIRED')
     }
     if (method === 'POST' && route === '/api/v1/auth/logout') {
-      sessions.delete(token)
+      sessions.clear()
+      refreshSession = null
       return new Response(null, { status: 204, headers })
     }
     if (method === 'GET' && route === '/api/v1/users/me') return json({ user })
