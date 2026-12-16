@@ -5,7 +5,6 @@ import type {
   Comparison,
   DocumentDto,
   ImportResult,
-  LoginResponse,
   Page,
   Review,
   Session,
@@ -104,11 +103,13 @@ export function createClient(
     route: string,
     init: RequestInit = {},
     binary = false,
+    webAuth = false,
     retried = false,
   ): Promise<T> {
     if (!base) throw new ApiError(0)
     const headers = new Headers(init.headers)
     headers.set('Accept', binary ? '*/*' : 'application/json')
+    if (webAuth) headers.set('X-BidPatch-Client', 'web')
     const requestToken = activeToken
     if (requestToken) headers.set('Authorization', 'Bearer ' + requestToken)
     if (typeof init.body === 'string') headers.set('Content-Type', 'application/json')
@@ -119,7 +120,7 @@ export function createClient(
       response = await fetch(base + route, {
         ...options,
         cache: 'no-store',
-        credentials: 'omit',
+        credentials: webAuth ? 'include' : 'omit',
         redirect: 'error',
       })
     } catch {
@@ -137,7 +138,7 @@ export function createClient(
               })
               activeToken = await renewal
             }
-            return request<T>(route, init, binary, true)
+            return request<T>(route, init, binary, webAuth, true)
           } catch (error) {
             if (error instanceof ApiError && error.status === 401) expire?.()
             throw error
@@ -163,17 +164,26 @@ export function createClient(
       request<{ user: User }>('/auth/signup', json({ name, email, password })),
     login: async (email: string, password: string): Promise<Session> => {
       const tokens = checkAccessToken(
-        await request<LoginResponse>('/auth/login', json({ email, password })),
+        await request<AccessTokenResponse>('/auth/login', json({ email, password }), false, true),
       )
-      if (!tokens.refreshToken) throw new ApiError(502)
       const { user } = await createClient(base, tokens.accessToken, signal).me()
       if (!user?.id) throw new ApiError(502)
-      return { ...tokens, user }
+      return { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt, user }
     },
-    refresh: (refreshToken: string) =>
-      request<AccessTokenResponse>('/auth/refresh', json({ refreshToken })).then(checkAccessToken),
+    refresh: () =>
+      request<AccessTokenResponse>('/auth/refresh', { method: 'POST' }, false, true).then(
+        checkAccessToken,
+      ),
+    restoreSession: async (): Promise<Session> => {
+      const tokens = checkAccessToken(
+        await request<AccessTokenResponse>('/auth/refresh', { method: 'POST' }, false, true),
+      )
+      const { user } = await createClient(base, tokens.accessToken, signal).me()
+      if (!user?.id) throw new ApiError(502)
+      return { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt, user }
+    },
     me: () => request<{ user: User }>('/users/me'),
-    logout: () => request<void>('/auth/logout', { method: 'POST' }),
+    logout: () => request<void>('/auth/logout', { method: 'POST' }, false, true),
     importNotices: (candidates: Candidate[], key: string) =>
       request<Pick<ImportResult, 'importId' | 'status'>>('/tracked-notice-imports', {
         ...json({ candidates }),

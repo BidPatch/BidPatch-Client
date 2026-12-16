@@ -76,15 +76,16 @@ async function mock(page) {
     }
     if (p === '/auth/login') {
       expect(req.postDataJSON()).toEqual({ email: user.email, password: 'test-abc' })
+      expect(req.headers()['x-bidpatch-client']).toBe('web')
       state.signedIn = true
       return json({
         accessToken: 'fixture-only',
-        refreshToken: 'fixture-refresh-token',
         expiresAt: new Date(Date.now() + 600000).toISOString(),
       })
     }
     if (p === '/auth/refresh') {
-      expect(req.postDataJSON()).toEqual({ refreshToken: 'fixture-refresh-token' })
+      expect(req.headers()['x-bidpatch-client']).toBe('web')
+      expect(req.postData()).toBeNull()
       expect(req.headers().authorization).toBeUndefined()
       if (!state.signedIn || state.rejectRefresh) return json({ code: 'AUTH_REQUIRED' }, 401)
       state.refreshes++
@@ -97,6 +98,7 @@ async function mock(page) {
     expect(req.headers().authorization).toMatch(/^Bearer fixture-(only|refreshed)$/)
     if (state.expired) return json({ code: 'AUTH_REQUIRED' }, 401)
     if (p === '/auth/logout') {
+      expect(req.headers()['x-bidpatch-client']).toBe('web')
       state.loggedOut = true
       state.signedIn = false
       return done()
@@ -322,7 +324,7 @@ test('확장 프로그램 가져오기 결과와 세션 만료', async ({ page }
 })
 
 
-test('액세스 JWT를 갱신하고 페이지를 새로 열면 로그인을 요청한다', async ({ page }) => {
+test('만료 토큰을 갱신하고 새로고침 후에 로그인 세션을 복원한다', async ({ page }) => {
   const state = await mock(page)
   await page.goto('./#/notices')
   await signIn(page)
@@ -333,16 +335,18 @@ test('액세스 JWT를 갱신하고 페이지를 새로 열면 로그인을 요�
   await expect(page.getByText('검증용 용역')).toBeVisible()
 
   await page.reload()
-  await expect(btn(page, '로그인')).toBeVisible()
-  await expect(page.getByText('검증용 용역')).toHaveCount(0)
-  expect(state.refreshes).toBe(1)
-
-  await signIn(page)
   await expect(page.getByText('검증용 용역')).toBeVisible()
+  await expect(btn(page, '로그인')).toHaveCount(0)
+  expect(state.refreshes).toBe(2)
+
   state.expired = true
   await btn(page, '내 계정').click()
   await btn(page, '로그아웃').click()
   await expect(btn(page, '로그인')).toBeVisible()
-  expect(state.refreshes).toBe(2)
+  expect(state.refreshes).toBe(3)
   expect(state.loggedOut).toBe(true)
+
+  await page.reload()
+  await expect(btn(page, '로그인')).toBeVisible()
+  await expect(page.getByText('검증용 용역')).toHaveCount(0)
 })
