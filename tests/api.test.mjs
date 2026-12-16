@@ -213,3 +213,90 @@ test('collection-only server shows saved data without implying analysis or ignor
     }, 'tr', new Set()), (e) => e.status === status)
   }
 })
+
+test('web auth sends X-BidPatch-Client header and credentials only for cookie endpoints', async (t) => {
+  const calls = []
+  const expiresAt = new Date(Date.now() + 600000).toISOString()
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({
+      url,
+      method: init.method ?? 'GET',
+      credentials: init.credentials,
+      clientHeader: init.headers.get('X-BidPatch-Client'),
+      auth: init.headers.get('Authorization'),
+      body: init.body,
+    })
+    if (url.endsWith('/auth/login')) {
+      return Response.json({ accessToken: 'access-1', expiresAt })
+    }
+    if (url.endsWith('/auth/refresh')) {
+      return Response.json({ accessToken: 'access-2', expiresAt })
+    }
+    if (url.endsWith('/users/me')) {
+      return Response.json({ user: { id: '1', name: '김민지', email: 'minji@example.com' } })
+    }
+    if (url.endsWith('/auth/logout')) {
+      return new Response(null, { status: 204 })
+    }
+    throw new Error('Unexpected URL: ' + url)
+  })
+
+  const anon = createClient('/api/v1')
+  const session = await anon.login('minji@example.com', 'password123')
+  assert.equal(session.accessToken, 'access-1')
+  assert.equal(session.user.id, '1')
+  assert.equal('refreshToken' in session, false)
+
+  const restored = await anon.restoreSession()
+  assert.equal(restored.accessToken, 'access-2')
+  assert.equal(restored.user.email, 'minji@example.com')
+
+  await createClient('/api/v1', restored.accessToken).logout()
+
+  assert.deepEqual(
+    calls.map(({ url, credentials, clientHeader, auth, body }) => ({
+      url,
+      credentials,
+      clientHeader,
+      auth,
+      hasBody: body !== undefined,
+    })),
+    [
+      {
+        url: '/api/v1/auth/login',
+        credentials: 'include',
+        clientHeader: 'web',
+        auth: null,
+        hasBody: true,
+      },
+      {
+        url: '/api/v1/users/me',
+        credentials: 'omit',
+        clientHeader: null,
+        auth: 'Bearer access-1',
+        hasBody: false,
+      },
+      {
+        url: '/api/v1/auth/refresh',
+        credentials: 'include',
+        clientHeader: 'web',
+        auth: null,
+        hasBody: false,
+      },
+      {
+        url: '/api/v1/users/me',
+        credentials: 'omit',
+        clientHeader: null,
+        auth: 'Bearer access-2',
+        hasBody: false,
+      },
+      {
+        url: '/api/v1/auth/logout',
+        credentials: 'include',
+        clientHeader: 'web',
+        auth: 'Bearer access-2',
+        hasBody: false,
+      },
+    ],
+  )
+})
