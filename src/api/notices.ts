@@ -4,6 +4,7 @@ import type {
   Checklist,
   Comparison,
   DocumentDto,
+  Failure,
   NoticeProof,
   Review,
   Submissions,
@@ -25,6 +26,17 @@ function safeLink(value?: string | null) {
 }
 const emptyEvidence: Evidence = { file: '근거 미제공', location: '', excerpt: '' }
 
+function failureText(failure?: Failure | null) {
+  return failure?.detail ?? failure?.message
+}
+
+function on404<T>(fallback: () => T) {
+  return (error: unknown): T => {
+    if (!(error instanceof ApiError) || error.status !== 404) throw error
+    return fallback()
+  }
+}
+
 export function summary(row: Tracked): Notice {
   const version = row.latestVersion
   return {
@@ -43,7 +55,7 @@ export function summary(row: Tracked): Notice {
     sourceUrl: safeLink(version?.sourceUrl),
     attachments: version?.attachments?.map((a) => ({ ...a, sourceUrl: safeLink(a.sourceUrl) })),
     collectionStatus: row.collectionStatus,
-    failure: row.collectionFailure?.message ?? row.collectionFailure?.detail,
+    failure: failureText(row.collectionFailure),
     phase: row.collectionStatus === 'FAILED'
       ? 'FAILED'
       : row.collectionStatus === 'READY' && version
@@ -208,14 +220,45 @@ export async function loadNotice(
       versions.find((v) => v.versionNumber === version.versionNumber - 1)?.officialRevision ?? null,
   }
   if (collectionIncomplete) return snapshot
-  if (!check) return { ...snapshot, phase: 'WAITING_FOR_CHECKLIST' }
+  if (!check) {
+    const files = client.documents ? await client.documents(id).catch(on404(() => [])) : []
+    const waitingReview: Review = {
+      noticeVersionId: selectedId,
+      status: 'WAITING_FOR_CHECKLIST',
+      result: null,
+      history: [],
+      nextCursor: null,
+      failure: null,
+    }
+    return {
+      ...snapshot,
+      phase: 'WAITING_FOR_CHECKLIST',
+      documents: documentsFor(files, waitingReview, retired, historical),
+    }
+  }
   if (check.noticeVersionId !== selectedId) throw new ApiError(502)
 
+  const fallbackReview = (): Review => ({
+    noticeVersionId: selectedId,
+    status: check.status === 'READY' ? 'NO_UPLOADS' : 'WAITING_FOR_CHECKLIST',
+    result: null,
+    history: [],
+    nextCursor: null,
+    failure: null,
+  })
+  const fallbackSubmissions = (): Submissions => ({
+    noticeVersionId: selectedId,
+    officialRevision: version.officialRevision,
+    checklistStatus: check.status,
+    items: [],
+  })
   const [review, files, comparisons, submissions] = await Promise.all([
-    client.review(id, selectedId, reviewId),
-    client.documents(id),
-    client.changes(id, historical ? selectedId : undefined),
-    client.submissions(id, selectedId),
+    reviewId
+      ? client.review(id, selectedId, reviewId)
+      : client.review(id, selectedId).catch(on404(fallbackReview)),
+    client.documents(id).catch(on404(() => [])),
+    client.changes(id, historical ? selectedId : undefined).catch(on404(() => [])),
+    client.submissions(id, selectedId).catch(on404(fallbackSubmissions)),
   ])
   if (review.noticeVersionId !== selectedId || (reviewId && review.result && review.result.id !== reviewId))
     throw new ApiError(502)
@@ -236,7 +279,7 @@ export async function loadNotice(
     phase: check.status === 'FAILED' ? 'FAILED' : review.status,
     checklistStatus: check.status,
     comparisonStatus: comparison?.comparisonStatus ?? 'READY',
-    failure: check.failure?.message ?? review.failure?.message ?? comparison?.failure?.message,
+    failure: failureText(check.failure) ?? failureText(review.failure) ?? failureText(comparison?.failure),
     history: review.history,
     reviewDocumentIds: review.result?.documentIds,
     documents: docs,

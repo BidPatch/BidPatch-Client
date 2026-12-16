@@ -212,6 +212,139 @@ test('collection-only server shows saved data without implying analysis or ignor
       ...base, checklist: async () => { throw new ApiError(status) },
     }, 'tr', new Set()), (e) => e.status === status)
   }
+  const withDocsBeforeChecklist = await loadNotice({
+    ...base,
+    checklist: async () => { throw new ApiError(404) },
+    documents: async () => [{
+      id: 'd1', fileName: '사전업로드.pdf', mediaType: 'application/pdf', sizeBytes: 512,
+      uploadedAt: '2026-12-16T09:00:00Z', replacesDocumentId: null, isCurrent: true,
+    }],
+  }, 'tr', new Set())
+  assert.equal(withDocsBeforeChecklist.phase, 'WAITING_FOR_CHECKLIST')
+  assert.equal(withDocsBeforeChecklist.documents.length, 1)
+  assert.equal(withDocsBeforeChecklist.documents[0].current, true)
+})
+
+test('checklist-enabled server degrades cleanly when review, changes and submission APIs return 404', async () => {
+  const uploadedDoc = {
+    id: 'doc-1',
+    fileName: '기술제안서.pdf',
+    mediaType: 'application/pdf',
+    sizeBytes: 2048,
+    uploadedAt: '2026-12-16T10:00:00Z',
+    replacesDocumentId: null,
+    isCurrent: true,
+  }
+  const base = {
+    detail: async () => ({
+      trackedNoticeId: 'tr',
+      noticeNumber: 'R1',
+      status: 'ACTIVE',
+      latestVersion: collectedVersion,
+      collectionStatus: 'READY',
+    }),
+    versions: async () => [collectedVersion, oldVersion],
+    documents: async () => [uploadedDoc],
+    review: async () => { throw new ApiError(404) },
+    changes: async () => { throw new ApiError(404) },
+    submissions: async () => { throw new ApiError(404) },
+  }
+
+  const readyRow = await loadNotice({
+    ...base,
+    checklist: async () => ({
+      noticeVersionId: 'nv2',
+      status: 'READY',
+      checklist: {
+        id: 'cl-1',
+        noticeVersionId: 'nv2',
+        items: [{
+          id: 'item-1',
+          previousItemId: null,
+          title: '제안서 전자제출',
+          applicability: '전체 입찰자',
+          requiredDocuments: ['기술제안서'],
+          criteria: 'PDF 300MB 이하',
+          dueAt: '2026-12-25T01:00:00Z',
+          submissionMethod: '나라장터',
+          evidence: [{
+            noticeVersionId: 'nv2',
+            attachmentId: 'a2',
+            location: '표 1 2행',
+            excerpt: '제안서는 마감 전까지 제출한다.',
+          }],
+        }],
+      },
+      failure: null,
+    }),
+  }, 'tr', new Set())
+  assert.equal(readyRow.phase, 'NO_UPLOADS')
+  assert.equal(readyRow.checklistStatus, 'READY')
+  assert.equal(inProgress(readyRow), false)
+  assert.equal(readyRow.items.length, 1)
+  assert.equal(readyRow.items[0].title, '제안서 전자제출')
+  assert.equal(readyRow.items[0].unreviewed, true)
+  assert.equal(readyRow.items[0].noticeEvidence.file, '제안요청서.pdf')
+  assert.equal(readyRow.documents.length, 1)
+  assert.equal(readyRow.documents[0].current, true)
+  assert.deepEqual(readyRow.changes, [])
+  assert.deepEqual(readyRow.units, [])
+
+  const runningRow = await loadNotice({
+    ...base,
+    checklist: async () => ({
+      noticeVersionId: 'nv2',
+      status: 'RUNNING',
+      checklist: null,
+      failure: null,
+    }),
+  }, 'tr', new Set())
+  assert.equal(runningRow.phase, 'WAITING_FOR_CHECKLIST')
+  assert.equal(runningRow.checklistStatus, 'RUNNING')
+  assert.equal(inProgress(runningRow), true)
+
+  const failedRow = await loadNotice({
+    ...base,
+    checklist: async () => ({
+      noticeVersionId: 'nv2',
+      status: 'FAILED',
+      checklist: null,
+      failure: { code: 'ANALYSIS_FAILED', detail: '원문 파싱에 실패했습니다.', retryable: false },
+    }),
+  }, 'tr', new Set())
+  assert.equal(failedRow.phase, 'FAILED')
+  assert.equal(failedRow.checklistStatus, 'FAILED')
+  assert.equal(failedRow.failure, '원문 파싱에 실패했습니다.')
+  assert.equal(inProgress(failedRow), false)
+
+  // Explicit reviewId still propagates 404, and non-404 errors are never swallowed.
+  const readyClient = {
+    ...base,
+    checklist: async () => ({
+      noticeVersionId: 'nv2',
+      status: 'READY',
+      checklist: { id: 'cl-1', noticeVersionId: 'nv2', items: [] },
+      failure: null,
+    }),
+  }
+  await assert.rejects(
+    loadNotice(readyClient, 'tr', new Set(), 'nv2', 'missing-review'),
+    (e) => e.status === 404,
+  )
+  for (const status of [0, 401, 403, 502]) {
+    await assert.rejects(
+      loadNotice({ ...readyClient, review: async () => { throw new ApiError(status) } }, 'tr', new Set()),
+      (e) => e.status === status,
+    )
+    await assert.rejects(
+      loadNotice({ ...readyClient, changes: async () => { throw new ApiError(status) } }, 'tr', new Set()),
+      (e) => e.status === status,
+    )
+    await assert.rejects(
+      loadNotice({ ...readyClient, submissions: async () => { throw new ApiError(status) } }, 'tr', new Set()),
+      (e) => e.status === status,
+    )
+  }
 })
 
 test('web auth sends X-BidPatch-Client header and credentials only for cookie endpoints', async (t) => {
