@@ -136,3 +136,80 @@ test('no latest version does not trigger nonexistent dependent resources', async
   assert.equal(row.phase, 'COLLECTING')
   assert.equal(row.revision, null)
 })
+
+test('an uncollected notice displays the notice number and raw collection state', async () => {
+  const client = {
+    detail: async () => ({
+      trackedNoticeId: 'tr',
+      noticeNumber: 'R1',
+      status: 'ACTIVE',
+      latestVersion: null,
+      collectionStatus: 'QUEUED',
+    }),
+  }
+  const row = await loadNotice(client, 'tr', new Set())
+  assert.equal(row.phase, 'COLLECTING')
+  assert.equal(row.collectionStatus, 'QUEUED')
+  assert.equal(row.title, 'R1')
+  assert.equal(row.agency, '기관 미확인')
+  assert.equal(row.revision, null)
+  assert.equal(row.deadline, null)
+  assert.equal(row.versionId, undefined)
+  assert.equal(row.version, 0)
+  await assert.rejects(loadNotice(client, 'tr', new Set(), 'unavailable'), (e) => e.status === 404)
+})
+
+const collectedVersion = {
+  id: 'nv2', versionNumber: 2, officialRevision: '003', title: '수집한 공고',
+  noticeAgency: '조달청', bidDeadlineAt: '2026-12-25T01:00:00Z',
+  attachments: [{ id: 'a2', fileName: '제안요청서.pdf', sourceUrl: 'https://www.g2b.go.kr/attachment' }],
+}
+const oldVersion = { id: 'nv1', versionNumber: 1, officialRevision: '002', title: '이전 공고' }
+
+test('last collected notice and attachments stay visible while a new collection runs or fails', async () => {
+  for (const collectionStatus of ['QUEUED', 'RUNNING', 'FAILED']) {
+    const row = await loadNotice({
+      detail: async () => ({
+        trackedNoticeId: 'tr', noticeNumber: 'R1', latestVersion: oldVersion, collectionStatus,
+        collectionFailure: collectionStatus === 'FAILED' ? { detail: '첨부를 받지 못했습니다.' } : null,
+      }),
+    }, 'tr', new Set())
+    assert.equal(row.title, oldVersion.title)
+    assert.equal(row.revision, '002')
+    assert.equal(row.collectionStatus, collectionStatus)
+    assert.equal(row.phase, collectionStatus === 'FAILED' ? 'FAILED' : 'COLLECTING')
+    assert.deepEqual(row.items, [])
+    if (collectionStatus === 'FAILED') assert.equal(row.failure, '첨부를 받지 못했습니다.')
+  }
+  const withAttachments = await loadNotice({
+    detail: async () => ({
+      trackedNoticeId: 'tr', noticeNumber: 'R1', latestVersion: collectedVersion, collectionStatus: 'RUNNING',
+    }),
+  }, 'tr', new Set())
+  assert.deepEqual(withAttachments.attachments, collectedVersion.attachments)
+})
+
+test('collection-only server shows saved data without implying analysis or ignoring access errors', async () => {
+  const base = {
+    detail: async () => ({
+      trackedNoticeId: 'tr', noticeNumber: 'R1', latestVersion: collectedVersion, collectionStatus: 'READY',
+    }),
+    versions: async () => [collectedVersion, oldVersion],
+  }
+  const row = await loadNotice({
+    ...base,
+    checklist: async () => { throw new ApiError(404) },
+  }, 'tr', new Set())
+  assert.equal(row.phase, 'WAITING_FOR_CHECKLIST')
+  assert.equal(row.revision, '003')
+  assert.equal(row.collectionStatus, 'READY')
+  assert.equal(row.previousRevision, '002')
+  assert.deepEqual(row.attachments, collectedVersion.attachments)
+  assert.deepEqual(row.versions, [collectedVersion, oldVersion])
+  assert.deepEqual(row.items, [])
+  for (const status of [0, 401, 403, 502]) {
+    await assert.rejects(loadNotice({
+      ...base, checklist: async () => { throw new ApiError(status) },
+    }, 'tr', new Set()), (e) => e.status === status)
+  }
+})

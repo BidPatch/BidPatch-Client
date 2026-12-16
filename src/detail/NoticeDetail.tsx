@@ -1559,6 +1559,7 @@ function NoticeControls({ notice, attachment, selectVersion, untrack, busy }: De
   const [confirm, setConfirm] = useState(false)
   const { versionId, versions, history, reviewId, attachments } = notice
   const latest = versions?.[0]
+  const collectionIncomplete = !!notice.collectionStatus && notice.collectionStatus !== 'READY'
   return (
     <>
       <div className={styles.controls}>
@@ -1573,7 +1574,7 @@ function NoticeControls({ notice, attachment, selectVersion, untrack, busy }: De
               {versions.map((version) => (
                 <option value={version.id} key={version.id}>
                   V{version.versionNumber} · 차수 {version.officialRevision ?? '미확인'}
-                  {version.id === latest?.id ? ' (최신)' : ''}
+                  {version.id === latest?.id ? (collectionIncomplete ? ' (마지막 수집본)' : ' (최신)') : ''}
                 </option>
               ))}
             </select>
@@ -1679,6 +1680,9 @@ function DetailContent(props: DetailProps) {
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const remaining = daysLeft(notice.deadline, now)
   const documentCount = currentDocs(notice.documents).length
+  const collectionIncomplete = !!notice.collectionStatus && notice.collectionStatus !== 'READY'
+  const previousCollection = collectionIncomplete && !!notice.versionId
+  const reviewUnavailable = notice.phase === 'WAITING_FOR_CHECKLIST' && !notice.checklistStatus
   const pending =
     notice.phase === 'READY' || (!props.live && notice.phase === 'REVIEWING')
       ? notice.items.filter((item) => !item.unreviewed && item.status !== 'MET').length
@@ -1713,8 +1717,10 @@ function DetailContent(props: DetailProps) {
               }
             : notice.phase === 'COLLECTING'
               ? {
-                  title: '공고와 첨부 문서를 수집하고 있어요',
-                  text: '수집이 끝나면 요건별 체크리스트를 만들어요. 아직 검토 결과가 확정되지 않았습니다.',
+                  title: notice.collectionStatus === 'QUEUED' ? '원본 수집 대기' : '공고와 첨부 문서를 수집하고 있어요',
+                  text: previousCollection
+                    ? '새 원본을 수집하고 있어요. 지금 보이는 공고 정보와 첨부 파일은 마지막 수집본이에요.'
+                    : '원본이 저장되면 공고명, 공식 차수, 기관, 마감일을 표시해요.',
                   icon: LoaderCircle,
                 }
               : notice.phase === 'REVIEWING'
@@ -1725,8 +1731,12 @@ function DetailContent(props: DetailProps) {
                   }
                 : notice.phase === 'FAILED'
                   ? {
-                      title: '검토 결과를 불러오지 못했어요',
-                      text: '현재 표시된 내용을 최신 결과로 판단하지 마세요. 잠시 후 공고를 다시 열어 확인해 주세요.',
+                      title: collectionIncomplete ? '원본 수집에 실패했어요' : '검토 결과를 불러오지 못했어요',
+                      text: collectionIncomplete
+                        ? (previousCollection
+                          ? '지금 보이는 공고 정보와 첨부 파일은 마지막 수집본이에요. 가져오기 결과에서 실패 이유를 확인해 주세요.'
+                          : '가져오기 결과에서 실패 이유를 확인해 주세요.')
+                        : '현재 표시된 내용을 최신 결과로 판단하지 마세요. 잠시 후 공고를 다시 열어 확인해 주세요.',
                       icon: CircleAlert,
                     }
                   : null
@@ -1771,10 +1781,12 @@ function DetailContent(props: DetailProps) {
             <span>
               공고번호 <strong>{notice.number}</strong>
             </span>
-            <span>
-              공식 차수 <strong>{notice.revision ?? '미확인'}</strong>
-            </span>
-            <span className={styles.versionTag}>내부 버전 V{notice.version}</span>
+            {notice.revision && (
+              <span>
+                {previousCollection ? '마지막 수집 차수' : '공식 차수'} <strong>{notice.revision}</strong>
+              </span>
+            )}
+            {notice.versionId && <span className={styles.versionTag}>내부 버전 V{notice.version}</span>}
             {notice.checklistStatus && <span>체크리스트 {stateLabels[notice.checklistStatus]}</span>}
           </div>
           <NoticeControls {...props} />
@@ -1782,7 +1794,7 @@ function DetailContent(props: DetailProps) {
         <div className={styles.deadlineBlock}>
           <span>
             <CalendarDays size={14} />
-            입찰 마감 <small>KST</small>
+            {previousCollection ? '마지막 수집본 마감' : '입찰 마감'} <small>KST</small>
           </span>
           <strong>{dateText(notice.deadline)}</strong>
           <span className={styles.deadlineBottom}>
@@ -1905,10 +1917,10 @@ function DetailContent(props: DetailProps) {
           />
         )}
         {tab === 'documents' &&
-          (notice.version > 0 ? (
+          (notice.version > 0 && !collectionIncomplete && !reviewUnavailable ? (
             <Documents {...props} openEvidence={setEvidence} />
           ) : (
-            <EmptyState title="공고 수집 후 서류를 추가할 수 있어요">
+            <EmptyState title={reviewUnavailable ? '체크리스트를 준비하고 있어요' : '공고 수집 후 서류를 추가할 수 있어요'}>
               <p>공고 버전과 제출 요건을 확인한 뒤 다시 시도해 주세요.</p>
             </EmptyState>
           ))}

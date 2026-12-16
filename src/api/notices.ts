@@ -36,9 +36,19 @@ export function summary(row: Tracked): Notice {
     revision: version?.officialRevision ?? null,
     version: version?.versionNumber ?? 0,
     versionId: version?.id,
+    versions: version ? [version] : undefined,
     previousRevision: null,
     deadline: version?.bidDeadlineAt ?? null,
-    phase: row.collectionStatus === 'FAILED' ? 'FAILED' : 'COLLECTING',
+    demandAgency: version?.demandAgency,
+    sourceUrl: safeLink(version?.sourceUrl),
+    attachments: version?.attachments?.map((a) => ({ ...a, sourceUrl: safeLink(a.sourceUrl) })),
+    collectionStatus: row.collectionStatus,
+    failure: row.collectionFailure?.message ?? row.collectionFailure?.detail,
+    phase: row.collectionStatus === 'FAILED'
+      ? 'FAILED'
+      : row.collectionStatus === 'READY' && version
+        ? 'WAITING_FOR_CHECKLIST'
+        : 'COLLECTING',
     documents: [],
     changes: [],
     items: [],
@@ -169,27 +179,45 @@ export async function loadNotice(
   const row = await client.detail(id)
   if (row.trackedNoticeId !== id) throw new ApiError(502)
   const latest = row.latestVersion
+  const collectionIncomplete = !!row.collectionStatus && row.collectionStatus !== 'READY'
   if (!latest) {
     if (versionId || reviewId) throw new ApiError(404)
     return summary(row)
   }
   const selectedId = versionId ?? latest.id
+  if (collectionIncomplete && reviewId) throw new ApiError(404)
+  if (collectionIncomplete && selectedId === latest.id) return summary(row)
   const historical = selectedId !== latest.id || !!reviewId
-  const [versions, check, review, files, comparisons, submissions] = await Promise.all([
+  const [versions, check] = await Promise.all([
     client.versions(id),
-    client.checklist(id, selectedId),
+    collectionIncomplete
+      ? null
+      : client.checklist(id, selectedId).catch((error: unknown) => {
+          if (!(error instanceof ApiError) || error.status !== 404 || reviewId) throw error
+          return null
+        }),
+  ])
+  const version = selectedId === latest.id ? latest : versions.find((v) => v.id === selectedId)
+  if (!version) throw new ApiError(404)
+  const snapshot = {
+    ...summary({ ...row, latestVersion: version }),
+    historical,
+    reviewId,
+    versions: [latest, ...versions.filter((v) => v.id !== latest.id)],
+    previousRevision:
+      versions.find((v) => v.versionNumber === version.versionNumber - 1)?.officialRevision ?? null,
+  }
+  if (collectionIncomplete) return snapshot
+  if (!check) return { ...snapshot, phase: 'WAITING_FOR_CHECKLIST' }
+  if (check.noticeVersionId !== selectedId) throw new ApiError(502)
+
+  const [review, files, comparisons, submissions] = await Promise.all([
     client.review(id, selectedId, reviewId),
     client.documents(id),
     client.changes(id, historical ? selectedId : undefined),
     client.submissions(id, selectedId),
   ])
-  const version = selectedId === latest.id ? latest : versions.find((v) => v.id === selectedId)
-  if (!version) throw new ApiError(404)
-  if (
-    check.noticeVersionId !== selectedId ||
-    review.noticeVersionId !== selectedId ||
-    (reviewId && review.result && review.result.id !== reviewId)
-  )
+  if (review.noticeVersionId !== selectedId || (reviewId && review.result && review.result.id !== reviewId))
     throw new ApiError(502)
   const docs = documentsFor(files, review, retired, historical)
   function proof(p: NoticeProof): Evidence {
@@ -204,15 +232,7 @@ export async function loadNotice(
   }
   const comparison = comparisons.find((row) => row.toVersionId === version.id)
   return {
-    ...summary({ ...row, latestVersion: version }),
-    historical,
-    reviewId,
-    versions: [latest, ...versions.filter((v) => v.id !== latest.id)],
-    previousRevision:
-      versions.find((v) => v.versionNumber === version.versionNumber - 1)?.officialRevision ?? null,
-    demandAgency: version.demandAgency,
-    sourceUrl: safeLink(version.sourceUrl),
-    attachments: version.attachments?.map((a) => ({ ...a, sourceUrl: safeLink(a.sourceUrl) })),
+    ...snapshot,
     phase: check.status === 'FAILED' ? 'FAILED' : review.status,
     checklistStatus: check.status,
     comparisonStatus: comparison?.comparisonStatus ?? 'READY',

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -20,8 +20,11 @@ import {
   X,
 } from 'lucide-react'
 import ImportResults from './ImportResults'
+import { requestNoticeImport } from './noticeImportBridge'
+import type { ImportLaunchResult } from './noticeImportBridge'
 import type { ViewProps, Notice } from '../model'
 import { dateText } from '../data'
+import { baseUrl } from '../api/client'
 import {
   Badge,
   Deadline,
@@ -51,6 +54,8 @@ import {
 } from './listModel'
 import type { ChangeRow, DocumentRow, ListPage, TaskRow } from './listModel'
 import styles from './Lists.module.css'
+
+const importMode = baseUrl === 'http://127.0.0.1:8788/api/v1' ? 'demo' : 'live'
 
 const configs: Record<
   ListPage,
@@ -121,6 +126,30 @@ function ListView({
   const [filter, setFilter] = useState(initialFilter)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState(configs[page].sorts[0].value)
+  const [openingImport, setOpeningImport] = useState(false)
+  const [importFeedback, setImportFeedback] = useState<Exclude<ImportLaunchResult, 'opened'> | null>(null)
+  const importRequest = useRef<AbortController | null>(null)
+  useEffect(() => () => importRequest.current?.abort(), [])
+
+  function openImport() {
+    if (importRequest.current) return
+    const request = new AbortController()
+    importRequest.current = request
+    setOpeningImport(true)
+    setImportFeedback(null)
+    void requestNoticeImport(importMode, request.signal).catch(() => 'failed' as const).then((result) => {
+      if (request.signal.aborted) return
+      importRequest.current = null
+      setOpeningImport(false)
+      setImportFeedback(result === 'opened' ? null : result)
+    })
+  }
+
+  function closeImportGuide() {
+    setImportFeedback(null)
+    if (route.filter === 'import') go({ page: 'notices' })
+  }
+
   const tasks = useMemo(() => tasksFor(notices), [notices])
   const changes = useMemo(() => changesFor(notices), [notices])
   const documents = useMemo(() => documentsFor(notices), [notices])
@@ -383,8 +412,11 @@ function ListView({
         )}
       </div>
 
-      {page === 'notices' && route.filter === 'import' && (
-        <ImportGuide notices={notices} go={go} route={route} live={live} lookupImport={lookupImport} />
+      {page === 'notices' && (route.filter === 'import' || importFeedback) && (
+        <ImportGuide
+          notices={notices} go={go} route={route} live={live} lookupImport={lookupImport}
+          feedback={importFeedback} onClose={closeImportGuide}
+        />
       )}
 
       <section className={styles.listCard} aria-label={config.title}>
@@ -396,10 +428,11 @@ function ListView({
               <button
                 type="button"
                 className={styles.primaryButton}
-                onClick={() => go({ page: 'notices', filter: 'import' })}
+                onClick={openImport}
+                disabled={openingImport}
               >
                 <Puzzle size={16} aria-hidden="true" />
-                확장으로 가져오기
+                {openingImport ? '확장 여는 중…' : '확장으로 가져오기'}
               </button>
             ) : (
               <span className={styles.contextLabel}>
@@ -537,6 +570,7 @@ function NoticeRows({ rows, go, now }: { rows: Notice[]; go: ViewProps['go']; no
         <tbody>
           {rows.map((notice) => {
             const state = noticeState(notice)
+            const previousCollection = notice.versionId && notice.collectionStatus && notice.collectionStatus !== 'READY'
             const met = notice.items.filter((item) => item.status === 'MET').length
             const remaining = notice.items.length - met
             return (
@@ -544,12 +578,14 @@ function NoticeRows({ rows, go, now }: { rows: Notice[]; go: ViewProps['go']; no
                 <td className={styles.primaryCell}>
                   <div className={styles.noticeTopline}>
                     <span>{notice.agency}</span>
-                    <span>공식 차수 {notice.revision ?? '미확인'}</span>
+                    {notice.revision && (
+                      <span>{previousCollection ? '마지막 수집 차수' : '공식 차수'} {notice.revision}</span>
+                    )}
                   </div>
                   <DetailButton onClick={() => go({ page: 'detail', id: notice.id, tab: 'checklist' })}>
                     {notice.title}
                   </DetailButton>
-                  <span className={styles.meta}>{notice.number}</span>
+                  {notice.number !== notice.title && <span className={styles.meta}>{notice.number}</span>}
                 </td>
                 <td data-label="상태">
                   <Badge tone={state.tone}>{state.text}</Badge>
@@ -584,7 +620,9 @@ function NoticeRows({ rows, go, now }: { rows: Notice[]; go: ViewProps['go']; no
                         : notice.phase === 'NO_UPLOADS'
                           ? '서류 추가 필요'
                           : notice.phase === 'FAILED'
-                            ? '분석 결과 확인 필요'
+                            ? notice.collectionStatus === 'FAILED'
+                              ? '원본 수집 확인 필요'
+                              : '분석 결과 확인 필요'
                             : '결과 준비 중'}
                     </span>
                   )}
@@ -818,7 +856,12 @@ function DocumentRows({ rows, go }: { rows: DocumentRow[]; go: ViewProps['go'] }
   )
 }
 
-function ImportGuide(props: Omit<ViewProps, 'now'>) {
+function ImportGuide({ feedback, onClose, ...props }: Omit<ViewProps, 'now'> & {
+  feedback: Exclude<ImportLaunchResult, 'opened'> | null
+  onClose: () => void
+}) {
+  const demo = importMode === 'demo'
+  const installation = demo ? '시연용 BidPatch 확장(chrome-extension/dist-demo)' : 'BidPatch 확장'
   return (
     <section className={styles.importGuide} aria-labelledby="bidpatch-import-title">
       <div className={styles.importHeading}>
@@ -827,41 +870,48 @@ function ImportGuide(props: Omit<ViewProps, 'now'>) {
         </span>
         <div>
           <h2 id="bidpatch-import-title">확장 프로그램으로 공고 가져오기</h2>
-          <p>나라장터에서 선택한 공고를 내 추적 목록에 모아보세요.</p>
+          <p>{demo ? '시연용 확장에서 예제 공고를 선택할 수 있어요.' : '나라장터에서 선택한 공고를 내 추적 목록에 모아보세요.'}</p>
         </div>
         <button
           type="button"
           className={styles.iconButton}
-          onClick={() => props.go({ page: 'notices' })}
+          onClick={onClose}
           aria-label="확장 사용 안내 닫기"
         >
           <X size={18} aria-hidden="true" />
         </button>
       </div>
+      {feedback && (
+        <p className={styles.importFeedback} role="status">
+          {feedback === 'unavailable'
+            ? `${installation}을 설치하거나 다시 불러온 뒤 이 페이지를 새로고침하고 다시 시도하세요.`
+            : 'BidPatch 확장을 열지 못했습니다. Chrome의 확장 프로그램 메뉴에서 BidPatch를 실행하세요.'}
+        </p>
+      )}
       <ol className={styles.importSteps}>
         <li>
           <span className={styles.stepNumber}>01</span>
           <MonitorUp size={20} aria-hidden="true" />
-          <h3>나라장터 열기</h3>
-          <p>
+          <h3>{demo ? '시연용 확장 설치' : '나라장터 열기'}</h3>
+          {demo ? <p>Chrome의 확장 프로그램 관리에서 chrome-extension/dist-demo 폴더를 불러오세요.</p> : <p>
             나라장터에 로그인한 뒤<br />
             나의투찰내역으로 이동하세요.
-          </p>
+          </p>}
         </li>
         <li>
           <span className={styles.stepNumber}>02</span>
           <Puzzle size={20} aria-hidden="true" />
-          <h3>BidPatch 확장 실행</h3>
-          <p>
+          <h3>{demo ? '이 페이지에서 확장 열기' : 'BidPatch 확장 실행'}</h3>
+          {demo ? <p>페이지를 새로고침한 뒤 확장으로 가져오기를 누르세요.</p> : <p>
             브라우저의 확장 프로그램에서
             <br />
             BidPatch를 실행하세요.
-          </p>
+          </p>}
         </li>
         <li>
           <span className={styles.stepNumber}>03</span>
           <ArrowDownToLine size={20} aria-hidden="true" />
-          <h3>추적할 공고 선택</h3>
+          <h3>{demo ? '예제 공고 선택' : '추적할 공고 선택'}</h3>
           <p>
             가져올 공고를 선택한 뒤<br />내 공고에서 수집 상태를 확인하세요.
           </p>

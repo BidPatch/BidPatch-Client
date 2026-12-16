@@ -123,6 +123,9 @@ export function noticeState(notice: Notice): { text: string; tone: Tone } {
 }
 
 export function phaseText(notice: Notice): string {
+  if (notice.collectionStatus === 'QUEUED') return '원본 수집 대기'
+  if (notice.collectionStatus === 'RUNNING') return '원본 수집 중'
+  if (notice.collectionStatus === 'FAILED') return '원본 수집 실패 · 상세에서 확인'
   if (notice.phase === 'NO_UPLOADS') return '검토 서류 없음'
   if (notice.phase === 'WAITING_FOR_CHECKLIST') return '체크리스트 준비 중'
   if (notice.phase === 'QUEUED') return '검토 대기 중'

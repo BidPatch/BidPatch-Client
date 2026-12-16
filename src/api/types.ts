@@ -20,6 +20,7 @@ export interface Page<T> {
 export interface Failure {
   code?: string
   message?: string
+  detail?: string
   retryable?: boolean
 }
 export type Job = 'QUEUED' | 'RUNNING' | 'READY' | 'FAILED'
@@ -28,10 +29,21 @@ export interface Candidate {
   noticeNumber: string
   officialRevision?: string
 }
+export type ImportOutcome = 'TRACKED' | 'ALREADY_TRACKED' | 'SKIPPED_ENDED' | 'UNVERIFIED' | 'FAILED'
+export interface ImportItem {
+  noticeNumber: string
+  observedRevision?: string | null
+  confirmedRevision?: string | null
+  collectedRevision?: string | null
+  officialRevision?: string | null
+  outcome: ImportOutcome
+  trackedNoticeId?: string | null
+  reasonCode?: string | null
+}
 export interface ImportResult {
   importId: string
-  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED'
-  items: { noticeNumber: string; outcome: string; trackedNoticeId?: string }[] | null
+  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'PARTIAL_FAILED' | 'FAILED'
+  items: ImportItem[] | null
   failure?: Failure | null
 }
 export interface Attachment {
@@ -49,8 +61,8 @@ export interface Version {
   noticeAgency?: string | null
   demandAgency?: string | null
   publishedAt?: string | null
-  collectedAt?: string | null
   sourceUrl?: string | null
+  collectedAt?: string | null
   attachments?: Attachment[]
 }
 export interface Tracked {
@@ -60,6 +72,7 @@ export interface Tracked {
   status: 'ACTIVE' | 'ENDED' | 'UNKNOWN'
   latestVersion: Version | null
   collectionStatus?: Job
+  collectionFailure?: Failure | null
 }
 export interface NoticeProof {
   noticeVersionId: string

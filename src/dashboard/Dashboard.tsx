@@ -22,6 +22,9 @@ const phases = {
 }
 
 function statusText(n: Notice) {
+  if (n.collectionStatus === 'QUEUED') return '원본 수집 대기'
+  if (n.collectionStatus === 'RUNNING') return '원본 수집 중'
+  if (n.collectionStatus === 'FAILED') return '원본 수집 실패'
   if (n.phase !== 'READY') return phases[n.phase]
   return { ACTIVE: '진행 중', ENDED: '종료', UNKNOWN: '상태 미확인' }[n.status]
 }
