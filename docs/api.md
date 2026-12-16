@@ -11,9 +11,9 @@ BIDPATCH_DEV_API_TARGET=http://localhost:8080
 
 `npm run dev`로 개발 서버를 시작합니다. 운영에서는 동일한 HTTPS 출처에서 `/api/v1`을 Spring으로 역프록시합니다. GitHub Pages는 API 주소가 비어 있으면 체험 모드를 유지합니다.
 
-- 웹 로그인은 응답의 액세스 JWT와 리프레시 JWT를 현재 탭의 메모리에 보관합니다. 보호 API에서 인증 만료를 받으면 리프레시 JWT를 JSON으로 보내 갱신한 뒤 원래 요청을 한 번 재시도합니다. 새로고침하면 다시 로그인해야 합니다.
+- 웹 로그인(`X-BidPatch-Client: web`, `credentials: 'include'`)은 액세스 JWT만 현재 탭의 메모리에 보관하고, 리프레시 JWT는 서버가 설정하는 `HttpOnly` 쿠키(`bidpatch_refresh`)로 유지합니다. 보호 API에서 인증 만료를 받거나 페이지를 새로고침하면 쿠키로 `/api/v1/auth/refresh`를 호출해 액세스 JWT와 로그인 세션을 복원합니다.
 - 절대 API 주소로 다른 출처에 연결할 경우 Spring에서 프런트 출처를 CORS 허용 목록에 추가합니다.
-- 로그아웃은 액세스 JWT를 Bearer 헤더로 보내 계정의 토큰을 폐기합니다.
+- 로그아웃은 액세스 JWT를 Bearer 헤더로 보내 계정의 토큰을 폐기하고, 웹 헤더·쿠키 포함 요청을 통해 브라우저의 리프레시 쿠키도 만료시킵니다.
 - 환경 변수의 API 주소는 브라우저에 공개됩니다. 다운로드는 인증된 API가 바이너리를 직접 반환하는 방식입니다.
 
 ## 프론트엔드에서 처리하는 범위
