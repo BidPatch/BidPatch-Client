@@ -433,3 +433,21 @@ test('web auth sends X-BidPatch-Client header and credentials only for cookie en
     ],
   )
 })
+
+test('공고번호 단독 등록과 인증 갱신 이후 같은 본문과 키로 재개하는 요청', async (t) => {
+  const calls = []
+  const number = 'R26BK01503660'
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.method || 'GET', init.headers.get('Idempotency-Key'), init.body])
+    if (calls.length === 1) return Response.json({ code: 'AUTH_REQUIRED' }, { status: 401 })
+    assert.equal(init.headers.get('Authorization'), 'Bearer renewed')
+    return Response.json({ importId: '42', status: 'COMPLETED' }, { status: calls.length === 2 ? 202 : 200 })
+  })
+  const client = createClient('/api/v1', 'old', undefined, undefined, async () => 'renewed')
+  const receipt = await client.importNotices([{ noticeNumber: number }], 'key')
+  await client.importResult(receipt.importId)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls[0], ['/api/v1/tracked-notice-imports', 'POST', 'key', JSON.stringify({ candidates: [{ noticeNumber: number }] })])
+  assert.deepEqual(calls[1], calls[0])
+  assert.deepEqual(calls[2], ['/api/v1/tracked-notice-imports/42', 'GET', null, undefined])
+})

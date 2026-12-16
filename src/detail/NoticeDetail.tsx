@@ -1734,8 +1734,8 @@ function DetailContent(props: DetailProps) {
                       title: collectionIncomplete ? '원본 수집에 실패했어요' : '검토 결과를 불러오지 못했어요',
                       text: collectionIncomplete
                         ? (previousCollection
-                          ? '지금 보이는 공고 정보와 첨부 파일은 마지막 수집본이에요. 가져오기 결과에서 실패 이유를 확인해 주세요.'
-                          : '가져오기 결과에서 실패 이유를 확인해 주세요.')
+                          ? '지금 보이는 공고 정보와 첨부 파일은 마지막 수집본이에요. 공고번호를 확인하고 원문 수집을 다시 요청할 수 있어요.'
+                          : '공고번호를 확인하고 원문 수집을 다시 요청할 수 있어요.')
                         : '현재 표시된 내용을 최신 결과로 판단하지 마세요. 잠시 후 공고를 다시 열어 확인해 주세요.',
                       icon: CircleAlert,
                     }
@@ -1824,6 +1824,16 @@ function DetailContent(props: DetailProps) {
           <div>
             <strong>{phaseContent.title}</strong>
             <p>{phaseContent.text}</p>
+            {notice.collectionStatus === 'FAILED' && (
+              <button
+                type="button"
+                className={styles.textButton}
+                onClick={() => go({ page: 'notices', filter: 'import', noticeNumber: notice.number })}
+              >
+                이 번호로 공고 등록 열기
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
       )}

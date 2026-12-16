@@ -136,9 +136,9 @@ export default function Dashboard({ notices, now, go }: ViewProps) {
       </div>
       {!notices.length ? (
         <section className={s.welcome}>
-          <h2>첫 공고를 가져와 보세요</h2>
-          <p>공고를 추가하면 준비할 서류와 마감 일정을 여기에서 확인할 수 있어요.</p>
-          <button onClick={() => go({ page: 'notices', filter: 'import' })}>공고 가져오는 방법</button>
+          <h2>첫 공고를 등록해 보세요</h2>
+          <p>나라장터 입찰공고번호를 등록하면 준비할 서류와 마감 일정을 여기에서 확인할 수 있어요.</p>
+          <button onClick={() => go({ page: 'notices', filter: 'import' })}>공고 등록하기</button>
         </section>
       ) : (
         <div className={s.grid}>

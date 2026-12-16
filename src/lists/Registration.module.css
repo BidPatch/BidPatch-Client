@@ -1,0 +1,125 @@
+.panel {
+  --panel-border: #e7e0f8;
+  --panel-accent: #5942b4;
+  min-width: 0;
+  --panel-inset: 24px;
+  border: 1px solid var(--panel-border);
+  border-radius: 16px;
+  background: #faf9ff;
+  color: #655e76;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+
+.heading { font-size: 17px; line-height: 1.4; color: var(--panel-accent); }
+.heading .toggle {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 64px;
+  gap: 9px;
+  padding: 15px var(--panel-inset);
+  border-radius: 15px;
+}
+.heading .toggle:hover { background: #f4f1ff; }
+.indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.indicator svg { transition: transform .16s ease; }
+.toggle[aria-expanded="true"] .indicator svg { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) {
+  .indicator svg { transition: none; }
+}
+.content { padding: 0 var(--panel-inset) 22px; }
+
+.steps {
+  padding: 0;
+  margin: 0 0 18px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  list-style: none;
+  background: #fff;
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+}
+.steps li { padding: 16px 18px; }
+.steps li + li { border-left: 1px solid var(--panel-border); }
+.steps li > span { display: block; color: #7359c2; font-size: 12px; font-weight: 700; }
+.panel .steps h3 { color: #44395b; margin: 5px 0; font-size: 14px; }
+.steps a { display: inline-flex; align-items: center; color: var(--panel-accent); text-underline-offset: 3px; }
+.steps a:focus-visible { border-radius: 3px; outline-offset: 4px; }
+.example { display: flex; flex-wrap: wrap; margin-top: 7px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.example b { margin-left: 7px; padding-inline: 4px; border-radius: 4px; color: var(--panel-accent); background: #f1eeff; }
+.example span { font-weight: 600; }
+
+.form label { font-size: 14px; font-weight: 650; color: #453861; }
+.entry { display: flex; gap: 9px; margin: 7px 0; }
+.panel .entry input {
+  flex: 1;
+  min-width: 0;
+  border: 1px solid #cfc5eb;
+  border-radius: 9px;
+  background: #fff;
+  color: var(--list-ink);
+  padding: 10px 13px;
+  font-size: 14px;
+  scroll-margin-block: 100px;
+}
+.entry input::placeholder { color: #797188; }
+.entry input[aria-invalid="true"] { border-color: #b33942; }
+.entry input:read-only { color: #685e7c; background: #f2f0f8; }
+.panel .entry button { min-height: 44px; padding-inline: 24px; font-size: 14px; }
+.panel button:disabled { opacity: .65; cursor: default; }
+.form [role="alert"] { color: #a22937; margin-bottom: 4px; font-weight: 600; }
+.form .parsed { margin-top: 4px; color: var(--panel-accent); font-variant-numeric: tabular-nums; }
+.samples { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 9px; margin: 7px 0; }
+.panel .samples button { background: #eee9ff; color: var(--panel-accent); padding: 5px 9px; border-radius: 6px; font-weight: 600; }
+.samples button:hover { background: #e6ddff; }
+
+.results { display: grid; gap: 8px; }
+.results:not(:empty) { margin-top: 14px; }
+.feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  background: #f0edff;
+  color: var(--panel-accent);
+  padding: 13px 16px;
+  border-radius: 10px;
+}
+.feedback[data-tone="success"] { background: #eaf8f1; color: #1c6a48; }
+.feedback[data-tone="warning"] { background: #fff1e6; color: #8a4419; }
+.feedback > :first-child { flex: 1 1 230px; min-width: 0; }
+.feedback strong { font-size: 14px; }
+.panel .feedback p { margin-top: 3px; font-variant-numeric: tabular-nums; }
+
+@container bidpatch-lists (max-width: 660px) {
+  .panel { --panel-inset: 14px; }
+  .heading { font-size: 15px; }
+  .heading .toggle { min-height: 56px; gap: 6px; }
+  .content { padding-bottom: 14px; }
+  .steps { grid-template-columns: 1fr; margin-bottom: 14px; }
+  .steps li { padding: 12px 14px 12px 41px; position: relative; }
+  .steps li + li { border-left: 0; border-top: 1px solid var(--panel-border); }
+  .steps li > span { position: absolute; left: 14px; top: 14px; }
+  .panel .steps h3 { margin: 0 0 3px; }
+  .feedback { padding: 12px; }
+  .panel .feedback button, .samples button { min-height: 44px; }
+}
+
+@container bidpatch-lists (max-width: 480px) {
+  .indicator span { display: none; }
+  .entry { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .panel .entry input { font-size: 16px; }
+  .feedback > :first-child { flex-basis: 100%; }
+  .feedback button { flex: 1 1 auto; }
+}

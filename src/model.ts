@@ -1,4 +1,5 @@
-import type { Attachment, ImportResult, Job, Requirement, ReviewRun, Version } from './api/types.ts'
+import type { NoticeRegistration } from './api/useNoticeRegistration'
+import type { Attachment, Job, Requirement, ReviewRun, Version } from './api/types.ts'
 export type Page = 'home' | 'notices' | 'changes' | 'tasks' | 'documents' | 'detail'
 export type Tab = 'checklist' | 'changes' | 'documents' | 'submission'
 export interface Route {
@@ -7,6 +8,7 @@ export interface Route {
   tab?: Tab
   itemId?: string
   importId?: string
+  noticeNumber?: string
   versionId?: string
   reviewId?: string
   filter?: string
@@ -104,7 +106,7 @@ export interface Notice {
 }
 export interface ViewProps {
   live?: boolean
-  lookupImport?: (id: string) => Promise<ImportResult>
+  registration?: NoticeRegistration
   notices: Notice[]
   go: Go
   route: Route
