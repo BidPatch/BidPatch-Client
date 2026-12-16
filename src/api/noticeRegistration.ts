@@ -82,8 +82,8 @@ function validItem(item: ImportItem) {
     if (rev != null && typeof rev !== 'string') return false
   }
   if (item.outcome === 'TRACKED' || item.outcome === 'ALREADY_TRACKED') return !!item.trackedNoticeId
-  if (item.outcome === 'UNVERIFIED' || item.outcome === 'SKIPPED_ENDED') return !item.trackedNoticeId
-  return item.outcome === 'FAILED'
+  // A resumed lookup can end after the server has already created the tracking row.
+  return item.outcome === 'UNVERIFIED' || item.outcome === 'SKIPPED_ENDED' || item.outcome === 'FAILED'
 }
 
 function validFinal({ items, status, failure }: ImportResult, candidate?: Candidate) {

@@ -142,7 +142,7 @@ test('이전 차수를 입력해도 최신 차수 등록, 추적 중복 방지, 
   assert.equal((await register('third')).outcome, 'TRACKED')
 })
 
-test('마감·미확인·예제 외 번호·일시 오류는 등록되지 않고 새 키로만 재시도', async (t) => {
+test('추적 ID 발급 전 마감·미확인·예제 외 번호는 등록하지 않고 일시 오류는 새 키로 재시도', async (t) => {
   const { client, finish } = await example(t)
   for (const [noticeNumber, outcome, reasonCode] of [
     ['R99BK00000003', 'SKIPPED_ENDED', 'BID_ENDED'],

@@ -26,8 +26,14 @@ function outcomeText(item: ImportItem, code?: string | null) {
     case 'ALREADY_TRACKED':
       return '이미 추적 중인 공고예요.'
     case 'SKIPPED_ENDED':
+      if (item.trackedNoticeId) return '추적 등록 후 공고가 마감되거나 취소되어 최신 원문을 수집하지 못했어요.'
       return '마감되었거나 취소된 공고라 등록하지 않았어요.'
     case 'UNVERIFIED':
+      if (item.trackedNoticeId) {
+        return code === 'NOTICE_NOT_FOUND'
+          ? '추적 등록 후 나라장터에서 공고를 다시 찾지 못했어요.'
+          : '추적 등록 후 공고의 진행 상태를 확인하지 못했어요.'
+      }
       return code === 'NOTICE_NOT_FOUND'
         ? '해당 번호의 공고를 찾지 못했어요.'
         : '공고의 진행 상태를 확인할 수 없어요.'
@@ -84,7 +90,9 @@ export function ImportResultRow({ item, go, notice, code, onRetry, retryLabel, o
         {notice && notice.title !== item.noticeNumber && <p>{notice.title} · {notice.agency}</p>}
         <p>{revisionText(item, notice)}</p>
         {outcome === 'UNVERIFIED' && (
-          <p>{reason === 'NOTICE_NOT_FOUND' ? '참조번호를 복사했거나 오타가 있는지 확인해 주세요.' : '나라장터에서 진행 상태를 확인해 주세요.'}</p>
+          <p>{!trackedNoticeId && reason === 'NOTICE_NOT_FOUND'
+            ? '참조번호를 복사했거나 오타가 있는지 확인해 주세요.'
+            : '나라장터에서 진행 상태를 확인해 주세요.'}</p>
         )}
       </div>
       {trackedNoticeId && (
@@ -97,7 +105,7 @@ export function ImportResultRow({ item, go, notice, code, onRetry, retryLabel, o
         </button>
       )}
       {onRetry && <button type="button" className={list.secondaryButton} onClick={onRetry}>{retryLabel}</button>}
-      {onEdit && (outcome === 'SKIPPED_ENDED' || outcome === 'UNVERIFIED') && (
+      {onEdit && !trackedNoticeId && (outcome === 'SKIPPED_ENDED' || outcome === 'UNVERIFIED') && (
         <button type="button" className={list.secondaryButton} onClick={onEdit}>
           {outcome === 'SKIPPED_ENDED' ? '다른 번호 입력' : '번호 수정'}
         </button>

@@ -145,12 +145,15 @@ test('60초 후 자동 확인만 중단하고 늦게 도착한 응답은 무시�
   assert.equal(view().highlightId, 'id')
 })
 
-test('모순된 결과는 성공 표시 없이 일시 정지하며 마감·미확인은 목록을 변경하지 않는다', async t => {
+test('모순된 결과는 일시 정지하고 추적 ID 없는 마감·미확인은 목록을 변경하지 않는다', async t => {
   const responses = [
     { ...completed, importId: 'other' },
     { ...completed, items: [] },
     { ...completed, items: [{ ...item, noticeNumber: 'OTHER' }] },
     { ...completed, items: [{ ...item, trackedNoticeId: null }] },
+    { ...completed, items: [{ ...item, outcome: 'SKIPPED_ENDED', trackedNoticeId: '' }] },
+    { ...completed, items: [{ ...item, outcome: 'UNVERIFIED', trackedNoticeId: 'bad/id' }] },
+    { ...completed, items: [{ ...item, outcome: 'UNKNOWN' }] },
     { ...completed, items: [{ ...item, outcome: 'FAILED' }] },
     { ...completed, items: [item, item] },
     { ...completed, status: 'PARTIAL_FAILED' },
@@ -176,6 +179,41 @@ test('모순된 결과는 성공 표시 없이 일시 정지하며 마감·미�
   assert.equal(calls.posts.length, 2)
   assert.equal(calls.refreshes, 0)
 })
+
+for (const [outcome, reasonCode] of [
+  ['SKIPPED_ENDED', 'BID_ENDED'],
+  ['UNVERIFIED', 'STATUS_UNVERIFIED'],
+  ['UNVERIFIED', 'NOTICE_NOT_FOUND'],
+]) {
+  test(`추적 등록 후 ${reasonCode} 응답은 재접수 없이 조회를 끝내고 목록만 한 번 갱신한다`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+    const row = {
+      noticeNumber: number, trackedNoticeId: '123', outcome, reasonCode,
+      confirmedRevision: '003', collectedRevision: null, officialRevision: null,
+    }
+    const { register, view, calls, store, task } = setup(t, { responses: [
+      { status: 'RUNNING', items: null },
+      { status: 'COMPLETED', items: [row], failure: null },
+    ] })
+    register()
+    await wait()
+    assert.equal(view().pending, true)
+    assert.equal(calls.refreshes, 0)
+    await tick(t, 2000)
+    assert.deepEqual(view().result?.items, [row])
+    assert.equal(view().highlightId, '123')
+    assert.equal(view().locked, false)
+    assert.equal(view().pending, false)
+    assert.equal(view().action, undefined)
+    assert.equal(store.records.size, 0)
+    task.recover()
+    task.retryItem(row)
+    await tick(t, 60000)
+    assert.equal(calls.posts.length, 1)
+    assert.deepEqual(calls.reads, ['job-1', 'job-1'])
+    assert.equal(calls.refreshes, 1)
+  })
+}
 
 test('원문 수집 실패는 추적 상태를 갱신하며 재수집은 정확히 그 건에 새 키를 사용한다', async t => {
   const failed = { ...item, outcome: 'FAILED', observedRevision: '001', collectedRevision: '002', confirmedRevision: '003' }

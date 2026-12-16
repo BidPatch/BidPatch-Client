@@ -149,6 +149,35 @@ test('빈 목록과 기존 목록의 등록 영역, 예전 링크 및 직접 등
   assert.match(old, /연동 설정/)
 })
 
+test('마감·미확인 결과에서 추적 등록 여부에 맞는 안내와 후속 동작을 표시한다', async () => {
+  const results = await load('lists/ImportResults')
+  const notice = { ...initialNotices[0], revision: '002' }
+  const show = (item) => render(results, {
+    notices: [notice],
+    onEdit() {},
+    registration: { result: { status: 'COMPLETED', items: [{ noticeNumber: notice.number, ...item }] } },
+  })
+  for (const [outcome, reasonCode, message] of [
+    ['SKIPPED_ENDED', 'BID_ENDED', /추적 등록 후 공고가 마감되거나 취소/],
+    ['UNVERIFIED', 'STATUS_UNVERIFIED', /추적 등록 후 공고의 진행 상태를 확인하지 못했어요/],
+    ['UNVERIFIED', 'NOTICE_NOT_FOUND', /추적 등록 후 나라장터에서 공고를 다시 찾지 못했어요/],
+  ]) {
+    const html = show({ outcome, reasonCode, trackedNoticeId: notice.id, confirmedRevision: '003', collectedRevision: null })
+    assert.match(html, message)
+    assert.match(html, /data-tone="warning"/)
+    assert.match(html, /상세 보기/)
+    assert.match(html, /003차 확인 · 002차 원문 보관 중/)
+    assert.doesNotMatch(html, /등록하지 않았어요|번호 수정|다른 번호 입력|오타|다시 등록 시도|원문 다시 수집/)
+  }
+  const ended = show({ outcome: 'SKIPPED_ENDED', trackedNoticeId: null })
+  assert.match(ended, /등록하지 않았어요/)
+  assert.match(ended, /다른 번호 입력/)
+  const missing = show({ outcome: 'UNVERIFIED', reasonCode: 'NOTICE_NOT_FOUND' })
+  assert.match(missing, /오타/)
+  assert.match(missing, /번호 수정/)
+  assert.doesNotMatch(ended + missing, /상세 보기|추적 등록 후/)
+})
+
 test('수집 실패에서는 확인한 차수와 저장한 차수, 목록 실패에서는 목록 복구만 표시', async () => {
   const lists = await load('lists/Lists')
   const notice = { ...initialNotices[0], revision: '002', collectionStatus: 'FAILED', phase: 'FAILED' }
