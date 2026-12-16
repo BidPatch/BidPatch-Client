@@ -114,7 +114,10 @@ export function createClient(
     if (requestToken) headers.set('Authorization', 'Bearer ' + requestToken)
     if (typeof init.body === 'string') headers.set('Content-Type', 'application/json')
     const timeout = AbortSignal.timeout(binary || init.body instanceof FormData ? 90000 : 20000)
-    const options = { ...init, headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }
+    const signals = [timeout]
+    if (signal) signals.push(signal)
+    if (init.signal) signals.push(init.signal)
+    const options = { ...init, headers, signal: AbortSignal.any(signals) }
     let response: Response
     try {
       response = await fetch(base + route, {
@@ -189,7 +192,8 @@ export function createClient(
         ...json({ candidates }),
         headers: { 'Idempotency-Key': key },
       }),
-    importResult: (id: string) => request<ImportResult>('/tracked-notice-imports/' + segment(id)),
+    importResult: (id: string, pollSignal?: AbortSignal) =>
+      request<ImportResult>('/tracked-notice-imports/' + segment(id), { signal: pollSignal }),
     notices: (status?: Tracked['status']) =>
       collect((cursor) => request<Page<Tracked>>('/tracked-notices' + query({ status, cursor }))),
     detail: (id: string) => request<Tracked>(path(id)),

@@ -46,7 +46,7 @@
 .listCard { min-width: 0; background: #fff; border: 1px solid var(--list-line); border-radius: 16px; box-shadow: 0 3px 12px #20212b03; overflow: hidden; }
 .listHeading { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 24px 24px 20px; }
 .listHeading > div { min-width: 0; }
-.listHeading h2, .importHeading h2 { font-size: 18px; font-weight: 700; line-height: 1.5; }
+.listHeading h2 { font-size: 18px; font-weight: 700; line-height: 1.5; }
 .listHeading p { color: var(--list-muted); margin-top: 4px; font-size: 13px; }
 .contextLabel { display: flex; gap: 6px; align-items: center; color: var(--list-muted); font-size: 12px; flex-shrink: 0; }
 .page .primaryButton, .page .secondaryButton { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; border-radius: 9px; padding: 9px 13px; font-size: 13px; font-weight: 600; line-height: 1.4; }
@@ -183,22 +183,6 @@ span.muted:not(.badge) { background: transparent; font-size: 12px; }
 .empty p { color: #9693a2; font-size: 13px; max-width: 380px; }
 .empty > button { margin-top: 9px; }
 
-.importGuide { padding: 22px 24px 16px; border: 1px solid #e8e0fa; border-radius: 16px; background: #fcfbff; }
-.importFeedback { margin: 0 0 14px; color: #594370; font-size: 13px; line-height: 1.5; }
-.importHeading { display: flex; gap: 13px; align-items: center; }
-.importIcon { color: #9478cf; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 12px; background: #eee7fa; flex-shrink: 0; }
-.importHeading > div { flex: 1; min-width: 0; }
-.importHeading h2 { font-size: 16px; color: #6b5689; }
-.importHeading p { color: #a294b7; font-size: 12px; margin-top: 3px; }
-.page .iconButton { color: #a094af; align-self: flex-start; display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; border-radius: 7px; }
-.page .iconButton:hover { background: #eee7fa; color: #7057de; }
-.importSteps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0; margin: 22px 0 14px; list-style: none; border: 1px solid #eee8f6; background: #fff; border-radius: 12px; }
-.importSteps li { padding: 18px 20px; position: relative; color: #a08abd; min-width: 0; }
-.importSteps li + li { border-left: 1px solid #eee8f6; }
-.stepNumber { position: absolute; top: 17px; right: 17px; font-size: 12px; color: #d2c5e5; font-weight: 600; }
-.importSteps h3 { font-size: 13px; color: #766186; margin: 7px 0 4px; font-weight: 600; }
-.importSteps p { font-size: 12px; color: #a092b0; line-height: 1.7; }
-.importNote { display: flex; align-items: center; gap: 7px; color: #a395b5; font-size: 11px; }
 .srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 @container bidpatch-lists (max-width: 1000px) {
@@ -258,9 +242,6 @@ span.muted:not(.badge) { background: transparent; font-size: 12px; }
   .note { flex-wrap: wrap; }
   .note > span { flex-basis: calc(100% - 24px); }
   .note > button { margin-left: 24px; }
-  .importGuide { padding: 18px; }
-  .importSteps li { padding: 16px 12px; }
-  .importSteps p br { display: none; }
 }
 
 @container bidpatch-lists (max-width: 470px) {
@@ -302,30 +283,16 @@ span.muted:not(.badge) { background: transparent; font-size: 12px; }
   .empty { padding: 40px 18px; }
   .empty h3 { font-size: 15px; }
   .empty p { font-size: 12px; }
-  .importGuide { padding: 16px 14px 14px; }
-  .importHeading { gap: 10px; align-items: flex-start; }
-  .importHeading h2 { font-size: 14px; }
-  .importHeading p { font-size: 11px; }
-  .importIcon { width: 34px; height: 34px; border-radius: 9px; }
-  .importIcon > svg { width: 18px; height: 18px; }
-  .importSteps { grid-template-columns: 1fr; margin-top: 16px; }
-  .importSteps li { padding: 15px; display: grid; grid-template-columns: 24px minmax(0, 1fr); column-gap: 10px; }
-  .importSteps li + li { border-left: 0; border-top: 1px solid #eee8f6; }
-  .importSteps li > svg { grid-column: 1; grid-row: 1 / 3; margin-top: 3px; }
-  .importSteps h3 { margin: 0 24px 4px 0; }
-  .importSteps p { grid-column: 2; font-size: 11px; }
-  .stepNumber { right: 12px; top: 13px; }
-  .importNote { align-items: flex-start; font-size: 10px; }
-  .page .iconButton { width: 25px; height: 25px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .detailButton > svg { transition: none; }
 }
-.importResults { display: grid; gap: 10px; margin-top: 16px; border-top: 1px solid #eee8f6; padding-top: 14px; overflow-wrap: anywhere; font-size: 13px; color: #665b79; }
-.importResults h3 { font-size: 14px; }
-.importResults form, .importItem { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.importResults input { flex: 1 1 210px; min-width: 0; max-width: 420px; border: 1px solid #e4dff5; border-radius: 8px; padding: 9px 12px; color: var(--list-ink); }
-.importResults button:disabled { cursor: default; opacity: .6; }
-.importResults [role="alert"] { color: #af3b44; }
-.importItem { margin-top: 8px; }
+
+/* Mark the row returned by the latest explicit registration, even after filtering. */
+.noticeTable tr[data-registered='true'] > td {
+  background: #f5f2ff;
+}
+.noticeTable tr[data-registered='true'] > td:first-child {
+  box-shadow: inset 3px 0 var(--list-purple);
+}

@@ -69,3 +69,12 @@ test('submission marks are independent from review, unknown revision is guarded'
   const unknown = { ...system, revision: null }
   assert.equal(setSubmission(unknown, 'PROOF', true), unknown)
 })
+
+test('직접 등록은 번호만 미리 채우고 예전 결과 경로는 조회 전용으로 해석한다', () => {
+  const route = { page: 'notices', filter: 'import', noticeNumber: 'R26BK01503660' }
+  assert.deepEqual(parseRoute(hrefFor(route)), route)
+  assert.deepEqual(parseRoute(hrefFor({ ...route, importId: 'job' })), {
+    page: 'notices', filter: 'import', importId: 'job',
+  })
+  assert.equal(parseRoute('#/notices?noticeNumber=ignored').noticeNumber, undefined)
+})

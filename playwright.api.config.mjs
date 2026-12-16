@@ -9,7 +9,7 @@ export default defineConfig({
   webServer: {
     command:
       'node node_modules/vite/bin/vite.js build --outDir node_modules/.tmp/server-mode && node node_modules/vite/bin/vite.js preview --outDir node_modules/.tmp/server-mode --host 127.0.0.1 --port 4178 --strictPort',
-    env: { VITE_API_BASE_URL: '/api/v1' },
+    env: { VITE_API_BASE_URL: '/api/v1', VITE_EXAMPLE_API: 'false' },
     url: 'http://127.0.0.1:4178/',
   },
 })

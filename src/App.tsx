@@ -9,7 +9,7 @@ import {
   ChevronRight,
   ListChecks,
   Files,
-  CloudDownload,
+  CirclePlus,
   CircleHelp,
   LayoutDashboard,
   FolderOpen,
@@ -151,10 +151,10 @@ function Dialog({
         )}
         {kind === 'help' && live && (
           <>
-            <p>확장 프로그램에서 공고를 가져오고 공고별로 제출 요건과 정정 근거를 확인하세요.</p>
+            <p>나라장터 입찰공고번호를 등록하고 공고별로 제출 요건과 정정 근거를 확인하세요.</p>
             <p>검토 서류는 서버에 전송됩니다. 실제 제출은 나라장터에서 진행한 뒤 직접 표시하세요.</p>
             <button className="bp-primary" onClick={() => go({ page: 'notices', filter: 'import' })}>
-              가져오기 결과 확인
+              공고 등록
             </button>
           </>
         )}
@@ -293,7 +293,10 @@ function Workspace({
     const href = hrefFor(
       sameDetail ? { ...target, versionId: route.versionId, reviewId: route.reviewId } : target,
     )
-    if (location.hash === href) window.scrollTo(0, 0)
+    if (location.hash === href && target.page === 'notices' && target.filter === 'import') {
+      // Reopen the registration section even when its link is already selected.
+      setRoute(parseRoute(href))
+    } else if (location.hash === href) window.scrollTo(0, 0)
     else {
       location.hash = href
       setRoute(parseRoute(href))
@@ -413,7 +416,7 @@ function Workspace({
     go,
     now: live ? server.now : demoNow,
     live,
-    lookupImport: live ? server.lookupImport : undefined,
+    registration: server.registration,
   }
   return (
     <div className={'bp-app' + (menu ? ' bp-open' : '') + (compact ? ' bp-compact' : '')}>
@@ -451,12 +454,12 @@ function Workspace({
           ))}
           <hr />
           <button
-            title="공고 가져오기"
-            aria-label="공고 가져오기"
+            title="공고 등록"
+            aria-label="공고 등록"
             onClick={() => go({ page: 'notices', filter: 'import' })}
           >
-            <CloudDownload size={20} />
-            <span>공고 가져오기</span>
+            <CirclePlus size={20} />
+            <span>공고 등록</span>
           </button>
         </nav>
         <div className="bp-side-bottom">
@@ -610,7 +613,7 @@ function Workspace({
             </section>
           )
         ) : (
-          <Lists key={route.page + (route.filter ?? '')} {...view} />
+          <Lists key={route.page} {...view} />
         )}
       </main>
       {overlay && <Dialog kind={overlay} go={go} notices={notices} close={() => show(undefined)} />}

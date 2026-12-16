@@ -7,7 +7,7 @@ import { demoNow, initialNotices } from '../src/data.ts'
 
 const server = await createServer({
   cacheDir: 'node_modules/.vite-render-tests',
-  server: { middlewareMode: true, hmr: false, watch: null },
+  server: { middlewareMode: true, ws: false, hmr: false, watch: null },
   optimizeDeps: { noDiscovery: true },
   appType: 'custom',
 })
@@ -105,5 +105,112 @@ test('detail tabs render on valid, unavailable and pending notice data', async (
       if (notice === current && tab === 'changes') assert.match(html, /실적증명서/)
       if (notice === current && tab === 'documents') assert.match(html, /실적증명서.pdf/)
     }
+  }
+})
+
+test('빈 목록과 기존 목록의 등록 영역, 예전 링크 및 직접 등록 결과', async () => {
+  const lists = await load('lists/Lists')
+  const route = { page: 'notices' }
+  const registration = { input: 'R99BK00000001-001', message: '', locked: false, pending: false }
+  const empty = render(lists, { notices: [], route, registration })
+  assert.match(empty, /나라장터 공고번호로 등록/)
+  assert.match(empty, /입찰공고번호 복사/)
+  assert.match(empty, /입력한 차수 <b>001/)
+  assert.doesNotMatch(empty, /가져오기 ID|확장으로|이상한 값|role="alert"/)
+  const existing = render(lists, { route, registration })
+  assert.match(existing, /나라장터 공고번호로 등록/)
+  assert.doesNotMatch(existing, /공고 등록하기|공고 등록 닫기/)
+  assert.match(existing, /aria-expanded="false" aria-controls="notice-registration-content"/)
+  assert.match(existing, /id="notice-registration-content"[^>]* hidden=""/)
+  assert.match(empty, /aria-expanded="true" aria-controls="notice-registration-content"/)
+  assert.doesNotMatch(empty, /id="notice-registration-content"[^>]* hidden=/)
+  const trapped = render(lists, { route, registration: { ...registration, locked: true, action: '상태 다시 확인', message: '확인 중' } })
+  assert.match(trapped, /상태 다시 확인/)
+  assert.match(trapped, /readonly=""/i)
+  const second = { ...registration, suggestedNumber: 'R99BK00000002', message: '결과 확인 필요' }
+  const waiting = render(lists, { route, registration: { ...second, locked: true, endLookup() {} } })
+  assert.match(waiting, /조회를 끝내고 다른 번호 입력/)
+  assert.match(waiting, /진행 중인 등록을 확인한 후/)
+  assert.doesNotMatch(waiting, /번호로 바꾸기/)
+  assert.match(render(lists, { route, registration: second }), /번호로 바꾸기/)
+  const result = {
+    importId: 'internal-id', status: 'PARTIAL_FAILED', failure: { code: 'G2B_TIMEOUT', retryable: true },
+    items: [
+      { outcome: 'TRACKED', noticeNumber: 'ABC', trackedNoticeId: 'tr' },
+      { outcome: 'FAILED', noticeNumber: 'BAD', reasonCode: 'G2B_TIMEOUT' },
+      { outcome: 'FAILED', noticeNumber: 'OTHER', reasonCode: 'AUTHENTICATION_FAILED' },
+    ],
+  }
+  const old = render(lists, { route: { ...route, filter: 'import', importId: result.importId },
+    registration: { ...registration, result, readOnly: true } })
+  assert.doesNotMatch(old, /internal-id|id="notice-number"/)
+  assert.match(old, /상세 보기/)
+  assert.equal(old.match(/번호로 등록/g)?.length, 1)
+  assert.match(old, /연동 설정/)
+})
+
+test('마감·미확인 결과에서 추적 등록 여부에 맞는 안내와 후속 동작을 표시한다', async () => {
+  const results = await load('lists/ImportResults')
+  const notice = { ...initialNotices[0], revision: '002' }
+  const show = (item) => render(results, {
+    notices: [notice],
+    onEdit() {},
+    registration: { result: { status: 'COMPLETED', items: [{ noticeNumber: notice.number, ...item }] } },
+  })
+  for (const [outcome, reasonCode, message] of [
+    ['SKIPPED_ENDED', 'BID_ENDED', /추적 등록 후 공고가 마감되거나 취소/],
+    ['UNVERIFIED', 'STATUS_UNVERIFIED', /추적 등록 후 공고의 진행 상태를 확인하지 못했어요/],
+    ['UNVERIFIED', 'NOTICE_NOT_FOUND', /추적 등록 후 나라장터에서 공고를 다시 찾지 못했어요/],
+  ]) {
+    const html = show({ outcome, reasonCode, trackedNoticeId: notice.id, confirmedRevision: '003', collectedRevision: null })
+    assert.match(html, message)
+    assert.match(html, /data-tone="warning"/)
+    assert.match(html, /상세 보기/)
+    assert.match(html, /003차 확인 · 002차 원문 보관 중/)
+    assert.doesNotMatch(html, /등록하지 않았어요|번호 수정|다른 번호 입력|오타|다시 등록 시도|원문 다시 수집/)
+  }
+  const ended = show({ outcome: 'SKIPPED_ENDED', trackedNoticeId: null })
+  assert.match(ended, /등록하지 않았어요/)
+  assert.match(ended, /다른 번호 입력/)
+  const missing = show({ outcome: 'UNVERIFIED', reasonCode: 'NOTICE_NOT_FOUND' })
+  assert.match(missing, /오타/)
+  assert.match(missing, /번호 수정/)
+  assert.doesNotMatch(ended + missing, /상세 보기|추적 등록 후/)
+})
+
+test('수집 실패에서는 확인한 차수와 저장한 차수, 목록 실패에서는 목록 복구만 표시', async () => {
+  const lists = await load('lists/Lists')
+  const notice = { ...initialNotices[0], revision: '002', collectionStatus: 'FAILED', phase: 'FAILED' }
+  const item = { outcome: 'FAILED', noticeNumber: notice.number, trackedNoticeId: notice.id, confirmedRevision: '003', collectedRevision: null }
+  const result = { status: 'FAILED', items: [item], failure: { retryable: true } }
+  const registration = { input: notice.number, result, highlightId: notice.id }
+  const props = { route: { page: 'notices', filter: 'import' }, notices: [notice] }
+  const html = render(lists, { ...props, registration })
+  assert.match(html, /003차 확인 · 002차 원문 보관 중/)
+  assert.match(html, /원문 다시 수집/)
+  assert.match(html, /data-registered="true"/)
+  const details = await load('detail/NoticeDetail')
+  const detail = render(details, { route: { page: 'detail', id: notice.id }, notice })
+  assert.match(detail, /이 번호로 공고 등록 열기/)
+  const success = { status: 'COMPLETED', items: [{ ...item, outcome: 'TRACKED', collectedRevision: '003' }] }
+  const stale = render(lists, { ...props, registration: { ...registration, result: success, listError: true } })
+  assert.match(stale, /내 공고에 등록했어요/)
+  assert.match(stale, /목록 다시 불러오기/)
+  assert.match(stale, /type="submit"[^>]*disabled/)
+})
+
+
+test('공고 등록 헤더는 항상 표시되며 직접 등록 경로에선 내용이 펼쳐진다', async () => {
+  const lists = await load('lists/Lists')
+  for (const filter of [undefined, 'active', 'import']) {
+    const html = render(lists, {
+      route: { page: 'notices', filter },
+      registration: { input: 'R99BK00000001', locked: false, pending: false },
+    })
+    assert.equal(html.match(/id="notice-registration"/g)?.length, 1)
+    assert.equal(html.match(/aria-controls="notice-registration-content"/g)?.length, 1)
+    assert.match(html, /id="notice-number"[^>]*value="R99BK00000001"/)
+    assert.equal(/id="notice-registration-content"[^>]* hidden=/.test(html), filter !== 'import')
+    assert.doesNotMatch(html, /공고 등록하기|공고 등록 닫기/)
   }
 })

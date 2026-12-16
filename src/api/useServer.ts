@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { clearRegistration } from './noticeRegistration'
+import { useNoticeRegistration } from './useNoticeRegistration'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Notice, Route } from '../model'
 import type { Session } from './types'
 import { ApiError, baseUrl, createClient, type Client } from './client'
@@ -36,7 +38,12 @@ export function useServer(
       },
       session
         ? async () => {
-            const refreshed = await createClient(baseUrl, undefined, lifetime.signal).refresh()
+            // Another tab may have replaced the refresh cookie with a different account.
+            const refreshed = await createClient(baseUrl, undefined, lifetime.signal).restoreSession()
+            if (refreshed.user.id !== session.user.id) {
+              clearRegistration()
+              throw new ApiError(401)
+            }
             return refreshed.accessToken
           }
         : undefined,
@@ -55,6 +62,19 @@ export function useServer(
   const [busy, setBusy] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const lock = useRef(false)
+  // Coalesce requests arriving while a full reload or mutation owns the list.
+  const [reloadQueued, setReloadQueued] = useState(false)
+  const [listFailed, setListFailed] = useState(false)
+  const queueReload = useCallback(() => setReloadQueued(true), [])
+  const registration = useNoticeRegistration(
+    client, session?.user.id, lifetime.signal, route, queueReload, listFailed,
+  )
+  useEffect(() => {
+    if (reloadQueued && !busy && !refreshing && (notices || error)) {
+      setReloadQueued(false)
+      refresh((i) => i + 1)
+    }
+  }, [reloadQueued, busy, refreshing, notices, error])
   const [now, setNow] = useState(() => new Date().toISOString())
   const retry = () => {
     if (!lock.current) refresh((i) => i + 1)
@@ -89,6 +109,7 @@ export function useServer(
         const me = await client.me()
         if (!active()) return
         if (me.user.id !== session?.user.id) {
+          clearRegistration()
           lifetime.abort()
           endSession('로그인 정보를 다시 확인해 주세요.')
           return
@@ -114,11 +135,15 @@ export function useServer(
         await Promise.all([worker(), worker()])
         if (!active()) return
         setNotices(rows)
+        setListFailed(false)
         setError(
           failed ? '일부 공고 정보를 불러오지 못했습니다. 집계에서 빠진 항목이 있을 수 있습니다.' : '',
         )
       } catch (err) {
-        if (active()) setError(message(err))
+        if (active()) {
+          setListFailed(true)
+          setError(message(err))
+        }
       } finally {
         if (active()) setRefreshing(false)
       }
@@ -190,6 +215,7 @@ export function useServer(
     try {
       await action()
       if (remove) {
+        if (registration?.highlightId === target) registration.setInput('')
         setArchive(undefined)
         setNotices((rows) => rows?.filter((n) => n.id !== target))
       } else {
@@ -219,11 +245,6 @@ export function useServer(
     }
   }
 
-  async function lookupImport(value: string) {
-    const result = await client.importResult(value)
-    if (result.status !== 'FAILED' || result.items?.some((item) => item.trackedNoticeId)) retry()
-    return result
-  }
   async function download(load: (client: Client) => Promise<Blob>, name: string) {
     try {
       const blob = await load(client)
@@ -239,10 +260,12 @@ export function useServer(
     setBusy(true)
     try {
       await client.logout()
+      clearRegistration()
       lifetime.abort()
       endSession('')
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
+        clearRegistration()
         lifetime.abort()
         endSession('')
       } else {
@@ -264,7 +287,7 @@ export function useServer(
     now,
     busy: busy || refreshing,
     logout,
-    lookupImport,
+    registration,
     retry,
     pending: !notices ? !error : !!key && !selected && !archiveError,
     error: archiveError || error,

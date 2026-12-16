@@ -1,6 +1,11 @@
 import { test, expect } from '@playwright/test'
 const btn = (page, name) => page.getByRole('button', { name, exact: true })
 const tab = (page, name) => page.getByRole('tab', { name })
+const panel = (page) => page.locator('#notice-registration')
+const panelContent = (page) => panel(page).locator('#notice-registration-content')
+const panelToggle = (page) => btn(panel(page), '나라장터 공고번호로 등록')
+const numberInput = (page) => panel(page).getByLabel('입찰공고번호', { exact: true })
+const noticeList = (page) => page.getByRole('region', { name: '추적 중인 공고' })
 const user = { id: 'usr', name: '김민지', email: 'user@example.com' }
 const at = '2026-12-12T01:00:00Z'
 const version = {
@@ -23,7 +28,7 @@ const old = {
 }
 const tracked = {
   trackedNoticeId: 'tr',
-  noticeNumber: 'R26TEST',
+  noticeNumber: 'R26BK01503660',
   status: 'ACTIVE',
   trackedAt: at,
   latestVersion: version,
@@ -59,6 +64,16 @@ async function mock(page) {
     removed: false,
     loggedOut: false,
     poll: 0,
+    account: user,
+    registrations: [],
+    lookups: [],
+    listReads: 0,
+    notice: structuredClone(tracked),
+    unavailable: [],
+    // Each test can pause a job or simulate a failed response independently.
+    result: null,
+    loseReceipt: false,
+    listError: false,
   }
   await page.route('**/api/v1/**', async (route) => {
     const req = route.request()
@@ -78,15 +93,19 @@ async function mock(page) {
       expect(req.postDataJSON()).toEqual({ email: user.email, password: 'test-abc' })
       expect(req.headers()['x-bidpatch-client']).toBe('web')
       state.signedIn = true
-      return json({
-        accessToken: 'fixture-only',
-        expiresAt: new Date(Date.now() + 600000).toISOString(),
+      return route.fulfill({
+        headers: { 'Set-Cookie': 'refresh=fixture; Path=/api/v1; HttpOnly; SameSite=Strict' },
+        json: {
+          accessToken: 'fixture-only',
+          expiresAt: new Date(Date.now() + 600000).toISOString(),
+        },
       })
     }
     if (p === '/auth/refresh') {
       expect(req.headers()['x-bidpatch-client']).toBe('web')
       expect(req.postData()).toBeNull()
       expect(req.headers().authorization).toBeUndefined()
+      if (state.signedIn) expect(await req.headerValue('cookie')).toContain('refresh=fixture')
       if (!state.signedIn || state.rejectRefresh) return json({ code: 'AUTH_REQUIRED' }, 401)
       state.refreshes++
       state.expired = false
@@ -101,25 +120,73 @@ async function mock(page) {
       expect(req.headers()['x-bidpatch-client']).toBe('web')
       state.loggedOut = true
       state.signedIn = false
-      return done()
-    }
-    if (p === '/users/me') return json({ user })
-    if (p === '/tracked-notice-imports/imp')
-      return json({
-        importId: 'imp',
-        status: 'COMPLETED',
-        items: [
-          { outcome: 'TRACKED', noticeNumber: 'R26TEST', trackedNoticeId: 'tr' },
-          { outcome: 'SKIPPED_ENDED', noticeNumber: 'R26END' },
-        ],
+      return route.fulfill({
+        status: 204,
+        headers: { 'Set-Cookie': 'refresh=; Path=/api/v1; HttpOnly; Max-Age=0' },
       })
-    if (p === '/tracked-notices') return list(state.removed ? [] : [tracked])
+    }
+    if (p === '/users/me') return json({ user: state.account })
+    if (p === '/tracked-notice-imports') {
+      expect(req.method()).toBe('POST')
+      expect(await req.headerValue('cookie')).toBeNull()
+      expect(req.headers()['content-type']).toContain('application/json')
+      const key = req.headers()['idempotency-key']
+      expect(key).toMatch(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i)
+      const body = req.postDataJSON()
+      state.registrations.push({ key, body })
+      const index = state.registrations.findIndex((attempt) => attempt.key === key)
+      if (state.loseReceipt) {
+        state.loseReceipt = false
+        return route.abort('connectionreset')
+      }
+      return json({ importId: 'job-' + index, status: 'QUEUED' }, 202)
+    }
+    if (p.startsWith('/tracked-notice-imports/')) {
+      expect(req.method()).toBe('GET')
+      const importId = p.split('/').at(-1)
+      state.lookups.push(importId)
+      if (importId === 'imp')
+        return json({
+          importId,
+          status: 'PARTIAL_FAILED',
+          items: [
+            { outcome: 'TRACKED', noticeNumber: tracked.noticeNumber, trackedNoticeId: 'tr' },
+            { outcome: 'SKIPPED_ENDED', noticeNumber: 'R26END', reasonCode: 'BID_ENDED' },
+            { outcome: 'FAILED', noticeNumber: 'R26ERR', reasonCode: 'G2B_TIMEOUT' },
+          ],
+          failure: { code: 'G2B_TIMEOUT', retryable: true },
+        })
+      if (typeof state.result === 'number') return json({}, state.result)
+      if (state.result) return json({ importId, ...state.result })
+      const outcome = state.removed ? 'TRACKED' : 'ALREADY_TRACKED'
+      state.removed = false
+      const revision = state.notice.latestVersion.officialRevision
+      return json({
+        importId,
+        status: 'COMPLETED',
+        items: [{
+          outcome,
+          noticeNumber: state.notice.noticeNumber,
+          trackedNoticeId: 'tr',
+          confirmedRevision: revision,
+          collectedRevision: revision,
+        }],
+      })
+    }
+    if (p === '/tracked-notices') {
+      state.listReads++
+      if (state.listError) return json({}, 503)
+      return list(state.removed ? [] : [state.notice])
+    }
     if (p === '/tracked-notices/tr' && req.method() === 'DELETE') {
       state.removed = true
       return done()
     }
-    if (p === '/tracked-notices/tr') return json(tracked)
-    if (p === '/tracked-notices/tr/versions') return list([version, old])
+    if (p === '/tracked-notices/tr') return json(state.notice)
+    if (state.unavailable.some((resource) => p === '/tracked-notices/tr/' + resource)) {
+      return json({ code: 'RESOURCE_NOT_FOUND' }, 404)
+    }
+    if (p === '/tracked-notices/tr/versions') return list([state.notice.latestVersion, old])
     if (p === '/tracked-notices/tr/checklist')
       return json({
         noticeVersionId: id,
@@ -232,7 +299,7 @@ async function mock(page) {
       }
       return json({
         noticeVersionId: id,
-        officialRevision: past ? '000' : '001',
+        officialRevision: past ? '000' : state.notice.latestVersion.officialRevision,
         checklistStatus: 'READY',
         items: [item],
         item,
@@ -309,12 +376,27 @@ test('인증, 업로드 재시도, 검토 갱신과 이력, 차수별 제출 표
   await expect(btn(page, '로그인')).toBeVisible()
   await expect.poll(() => state.loggedOut).toBeTruthy()
 })
-test('확장 프로그램 가져오기 결과와 세션 만료', async ({ page }) => {
+test('과거 여러 건 접수 링크는 읽기만 하고 세션이 만료되면 숨긴다', async ({ page }) => {
   const state = await mock(page)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('./#/notices?importId=imp')
   await signIn(page)
-  await expect(page.getByText('종료로 제외')).toBeVisible()
+  await expect(panel(page)).toContainText('마감되었거나 취소된 공고라 등록하지 않았어요.')
+  await expect(panel(page)).toContainText('일부 공고를 등록하지 못했어요.')
+  await expect(btn(panel(page), '번호로 등록')).toHaveCount(1)
+  await expect(page.getByText('R26ERR')).toBeVisible()
+  const toggle = btn(panel(page), '공고 등록 결과')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(panelContent(page)).toBeHidden()
+  await toggle.click()
+  await expect(page.getByText('R26ERR')).toBeVisible()
+  await expect(page).toHaveURL(/importId=imp$/)
+  await expect(page.getByLabel('가져오기 ID')).toHaveCount(0)
+  await expect(numberInput(page)).toHaveCount(0)
+  expect(state.lookups).toEqual(['imp'])
+  expect(state.registrations).toHaveLength(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
   state.expired = true
   state.rejectRefresh = true
@@ -322,7 +404,6 @@ test('확장 프로그램 가져오기 결과와 세션 만료', async ({ page }
   await expect(page.getByText(/로그인이 만료되었습니다/)).toBeVisible()
   await expect(page.getByText('검증용 용역')).toHaveCount(0)
 })
-
 
 test('만료 토큰을 갱신하고 새로고침 후에 로그인 세션을 복원한다', async ({ page }) => {
   const state = await mock(page)
@@ -349,4 +430,261 @@ test('만료 토큰을 갱신하고 새로고침 후에 로그인 세션을 복�
   await page.reload()
   await expect(btn(page, '로그인')).toBeVisible()
   await expect(page.getByText('검증용 용역')).toHaveCount(0)
+})
+
+async function openRegistration(page, options = {}) {
+  const state = await mock(page)
+  Object.assign(state, options)
+  await page.goto('./#/notices?filter=import')
+  await signIn(page)
+  await expect(panelToggle(page)).toHaveAttribute('aria-expanded', 'true')
+  await expect(numberInput(page)).toBeVisible()
+  return state
+}
+
+async function register(page, value = tracked.noticeNumber) {
+  await numberInput(page).fill(value)
+  await btn(panel(page), '등록하기').click()
+}
+
+test('모바일 빈 목록에서 한 건을 등록하고 일부 API가 없어도 상세 체크리스트를 확인한다', async ({ page }) => {
+  const state = await mock(page)
+  state.removed = true
+  state.unavailable = ['review-results', 'changes', 'submission-statuses']
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./#/notices')
+  await signIn(page)
+  const guide = panel(page)
+  await expect(panelToggle(page)).toHaveAttribute('aria-expanded', 'true')
+  await expect(panelContent(page)).toBeVisible()
+  await expect(btn(noticeList(page), '공고 등록하기')).toHaveCount(0)
+  await expect(btn(guide, '공고 등록 닫기')).toHaveCount(0)
+  const link = guide.getByRole('link', { name: /나라장터 열기/ })
+  await expect(link).toHaveAttribute('href', 'https://www.g2b.go.kr/')
+  await expect(link).toHaveAttribute('target', '_blank')
+  await expect(guide.getByRole('alert')).toHaveCount(0)
+  for (const invalid of ['', 'R26BK01503660 R26BK01503661', 'https://www.g2b.go.kr/']) {
+    await register(page, invalid)
+    await expect(guide.getByRole('alert')).toBeVisible()
+    await expect(numberInput(page)).toBeFocused()
+  }
+  await numberInput(page).fill('')
+  await numberInput(page).evaluate((input) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', 'R26BK01503660\nR26BK01503661')
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  })
+  await expect(numberInput(page)).toHaveValue(/R26BK01503660\s+R26BK01503661/)
+  await numberInput(page).press('Enter')
+  await expect(guide.getByRole('alert')).toBeVisible()
+  await numberInput(page).fill('  r26bk01503660-001  ')
+  await expect(guide).toContainText('입력한 차수 001')
+  expect(state.registrations).toHaveLength(0)
+  await numberInput(page).press('Enter')
+  await expect(guide).toContainText('내 공고에 등록했어요.')
+  expect(state.registrations).toHaveLength(1)
+  expect(state.registrations[0].body).toEqual({
+    candidates: [{ noticeNumber: tracked.noticeNumber, officialRevision: '001' }],
+  })
+  expect(state.lookups).toEqual(['job-0'])
+  await expect(noticeList(page)).toContainText('공식 차수 001')
+  await expect(noticeList(page).locator('tr[data-registered=true]')).toContainText(version.title)
+  await expect(noticeList(page).getByText(version.title)).toHaveCount(1)
+  expect(state.listReads).toBe(2)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
+  await btn(guide, '상세 보기').click()
+  await expect(page).toHaveURL(/#\/detail\?.*id=tr(?:&|$)/)
+  await expect(page.getByText('검토할 서류가 없어요')).toBeVisible()
+  await expect(page.getByText('전자우편')).toBeVisible()
+})
+
+test('등록 영역을 접고 펼쳐도 입력·필터·검색·정렬과 진행 중인 작업을 유지한다', async ({ page }) => {
+  const state = await mock(page)
+  state.result = { status: 'RUNNING', items: null }
+  await page.goto('./#/notices')
+  await signIn(page)
+  await expect(noticeList(page).getByText(version.title)).toBeVisible()
+  const toggle = panelToggle(page)
+  await expect(toggle).toBeVisible()
+  await expect(toggle).toHaveAttribute('aria-controls', 'notice-registration-content')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(panelContent(page)).toBeHidden()
+  await expect(btn(noticeList(page), '공고 등록하기')).toHaveCount(0)
+  const search = page.getByLabel('목록 검색')
+  const sort = page.getByLabel('목록 정렬')
+  const ended = page.getByRole('group', { name: '목록 필터' }).getByRole('button', { name: /^종료/ })
+  await search.fill('없는 사업')
+  await sort.selectOption('name')
+  await ended.click()
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(toggle).toBeFocused()
+  await expect(numberInput(page)).toBeVisible()
+  await btn(page, '내 계정').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await expect(panelContent(page)).toBeVisible()
+  await numberInput(page).press('Escape')
+  await expect(panelContent(page)).toBeHidden()
+  await expect(toggle).toBeFocused()
+  await toggle.press('Enter')
+  await numberInput(page).fill(tracked.noticeNumber)
+  await toggle.press('Space')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await expect(panelContent(page)).toBeHidden()
+  await expect(toggle).toBeFocused()
+  await toggle.press('Space')
+  await expect(panelContent(page)).toBeVisible()
+  await expect(numberInput(page)).toHaveValue(tracked.noticeNumber)
+  expect(state.registrations).toHaveLength(0)
+  await btn(panel(page), '등록하기').dblclick()
+  await expect.poll(() => state.lookups.length).toBe(1)
+  expect(state.listReads).toBe(1)
+  await toggle.click()
+  await expect(panelContent(page)).toBeHidden()
+  await expect(toggle).toBeVisible()
+  state.result = null
+  await expect.poll(() => state.lookups.length, { timeout: 10000 }).toBeGreaterThan(1)
+  await toggle.click()
+  await expect(panelContent(page)).toBeVisible()
+  await expect(panelContent(page)).toContainText('이미 추적 중인 공고예요.')
+  await expect(search).toHaveValue('없는 사업')
+  await expect(sort).toHaveValue('name')
+  await expect(ended).toHaveAttribute('aria-pressed', 'true')
+  await expect(noticeList(page).getByText(version.title)).toHaveCount(0)
+  expect(state.registrations).toHaveLength(1)
+  expect(state.registrations[0].body).toEqual({ candidates: [{ noticeNumber: tracked.noticeNumber }] })
+  await btn(panel(page), '상세 보기').click()
+  await expect(page.getByText('검토할 서류가 없어요')).toBeVisible()
+})
+
+test('접수 응답이 유실되면 새로고침 후에도 사용자 확인으로 같은 키와 본문만 재전송한다', async ({ page }) => {
+  const state = await openRegistration(page, { loseReceipt: true })
+  await register(page, 'custom-2026-007')
+  const replay = btn(panel(page), '접수 다시 확인')
+  await expect(replay).toBeVisible()
+  await page.reload()
+  await expect(replay).toBeVisible()
+  expect(state.registrations).toHaveLength(1)
+  expect(state.lookups).toEqual([])
+  expect(state.registrations[0].body).toEqual({ candidates: [{ noticeNumber: 'CUSTOM-2026-007' }] })
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toMatch(/fixture-(only|refreshed)/)
+  state.result = {
+    status: 'COMPLETED',
+    items: [{ noticeNumber: 'CUSTOM-2026-007', outcome: 'UNVERIFIED', reasonCode: 'NOTICE_NOT_FOUND' }],
+  }
+  await replay.click()
+  await expect(panel(page)).toContainText('해당 번호의 공고를 찾지 못했어요.')
+  await expect(btn(panel(page), '상세 보기')).toHaveCount(0)
+  expect(state.registrations).toHaveLength(2)
+  expect(state.registrations[1]).toEqual(state.registrations[0])
+  expect(state.lookups).toEqual(['job-0'])
+})
+
+test('접수 ID가 있으면 새로고침과 결과 조회 실패 복구에서 GET만 재개한다', async ({ page }) => {
+  const state = await openRegistration(page, { removed: true, result: 503 })
+  await register(page)
+  const check = btn(panel(page), '상태 다시 확인')
+  await expect(check).toBeVisible()
+  state.result = {
+    status: 'COMPLETED',
+    items: [{ noticeNumber: 'OTHER', outcome: 'TRACKED', trackedNoticeId: 'tr' }],
+  }
+  await page.reload()
+  await expect.poll(() => state.lookups.length).toBe(2)
+  await expect(check).toBeVisible()
+  await expect(btn(panel(page), '상세 보기')).toHaveCount(0)
+  state.result = {
+    status: 'COMPLETED',
+    items: [{ noticeNumber: tracked.noticeNumber, outcome: 'SKIPPED_ENDED', reasonCode: 'BID_ENDED' }],
+  }
+  await check.click()
+  await expect(panel(page)).toContainText('마감되었거나 취소된 공고라 등록하지 않았어요.')
+  expect(state.lookups).toEqual(['job-0', 'job-0', 'job-0'])
+  expect(state.registrations).toHaveLength(1)
+  expect(state.listReads).toBe(2)
+})
+
+test('최신 차수 수집 실패 시 마지막 원문은 유지하고 새 키로 다시 수집한다', async ({ page }) => {
+  const notice = structuredClone(tracked)
+  notice.latestVersion.officialRevision = '002'
+  const state = await openRegistration(page, { notice })
+  notice.collectionStatus = 'FAILED'
+  state.result = {
+    status: 'FAILED',
+    failure: { code: 'G2B_TIMEOUT', retryable: true },
+    items: [{
+      noticeNumber: tracked.noticeNumber,
+      outcome: 'FAILED',
+      trackedNoticeId: 'tr',
+      reasonCode: 'G2B_TIMEOUT',
+      confirmedRevision: '003',
+      collectedRevision: '002',
+    }],
+  }
+  await register(page)
+  await expect(panel(page)).toContainText('003차 확인 · 002차 원문 보관 중')
+  await expect(noticeList(page)).toContainText('마지막 수집 차수 002')
+  state.result = null
+  notice.collectionStatus = 'READY'
+  notice.latestVersion.officialRevision = '003'
+  await btn(panel(page), '원문 다시 수집').click()
+  await expect(noticeList(page)).toContainText('공식 차수 003')
+  await expect(noticeList(page).getByText(version.title)).toHaveCount(1)
+  const [first, retry] = state.registrations
+  expect(retry.key).not.toBe(first.key)
+  expect(retry.body).toEqual(first.body)
+  expect(state.lookups).toEqual(['job-0', 'job-1'])
+})
+
+test('등록이 끝난 뒤 목록만 실패하면 재접수 없이 목록만 갱신한다', async ({ page }) => {
+  const state = await openRegistration(page, { removed: true })
+  state.listError = true
+  await register(page)
+  const refresh = btn(panel(page), '목록 다시 불러오기')
+  await expect(refresh).toBeVisible()
+  await expect(btn(panel(page), '등록하기')).toBeDisabled()
+  state.listError = false
+  await refresh.click()
+  await expect(noticeList(page).getByText(version.title)).toBeVisible()
+  expect(state.registrations).toHaveLength(1)
+  expect(state.lookups).toEqual(['job-0'])
+  expect(state.listReads).toBe(3)
+})
+
+test('명시적 로그아웃 후 다른 계정에서 이전 접수를 복원하지 않는다', async ({ page }) => {
+  const state = await openRegistration(page, { removed: true, result: 503 })
+  await register(page)
+  await expect(btn(panel(page), '상태 다시 확인')).toBeVisible()
+  await btn(page, '내 계정').click()
+  await btn(page, '로그아웃').click()
+  await expect(btn(page, '로그인')).toBeVisible()
+  state.account = { ...user, id: 'another-user' }
+  await signIn(page)
+  await expect(numberInput(page)).toHaveValue('')
+  await expect(btn(panel(page), '상태 다시 확인')).toHaveCount(0)
+  expect(state.registrations).toHaveLength(1)
+  expect(state.lookups).toEqual(['job-0'])
+})
+
+test('조달청 인증 설정 오류는 접수 성공이나 재시도 가능한 실패로 표시하지 않는다', async ({ page }) => {
+  const state = await openRegistration(page, {
+    removed: true,
+    result: {
+      status: 'FAILED',
+      failure: { code: 'AUTHENTICATION_FAILED', retryable: false },
+      items: [{
+        noticeNumber: tracked.noticeNumber,
+        outcome: 'FAILED',
+        reasonCode: 'AUTHENTICATION_FAILED',
+      }],
+    },
+  })
+  await register(page)
+  await expect(panel(page)).toContainText('나라장터 연동 설정을 확인해야 해요.')
+  await expect(btn(panel(page), '다시 등록 시도')).toHaveCount(0)
+  await expect(btn(panel(page), '상세 보기')).toHaveCount(0)
+  expect(state.registrations).toHaveLength(1)
+  expect(state.listReads).toBe(1)
 })

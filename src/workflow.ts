@@ -20,7 +20,10 @@ export function parseRoute(hash: string): Route {
   if (page === 'notices' || page === 'changes' || page === 'tasks' || page === 'documents') {
     const importId = params.get('importId')
     if (page === 'notices' && importId) return { page, filter: 'import', importId }
-    return { page, filter: params.get('filter') ?? undefined }
+    const filter = params.get('filter') ?? undefined
+    const noticeNumber = params.get('noticeNumber')
+    if (page === 'notices' && filter === 'import' && noticeNumber) return { page, filter, noticeNumber }
+    return { page, filter }
   }
   return { page: 'home' }
 }
