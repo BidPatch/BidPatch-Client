@@ -24,12 +24,25 @@ export function useServer(
 ) {
   const [lifetime] = useState(() => new AbortController())
   const [client] = useState(() =>
-    createClient(baseUrl, session?.accessToken, lifetime.signal, () => {
-      if (!lifetime.signal.aborted) {
-        lifetime.abort()
-        endSession('로그인이 만료되었습니다. 다시 로그인해 주세요.')
-      }
-    }),
+    createClient(
+      baseUrl,
+      session?.accessToken,
+      lifetime.signal,
+      () => {
+        if (!lifetime.signal.aborted) {
+          lifetime.abort()
+          endSession('로그인이 만료되었습니다. 다시 로그인해 주세요.')
+        }
+      },
+      session
+        ? async () => {
+            const refreshed = await createClient(baseUrl, undefined, lifetime.signal).refresh(
+              session.refreshToken,
+            )
+            return refreshed.accessToken
+          }
+        : undefined,
+    ),
   )
   const [user, setUser] = useState(session?.user)
   const retired = useRef(new Map<string, Set<string>>())
@@ -57,24 +70,14 @@ export function useServer(
 
   useEffect(() => {
     if (!session) return
-    const tick = () => {
-      if (Date.parse(session.expiresAt) <= Date.now()) {
-        lifetime.abort()
-        endSession('로그인이 만료되었습니다. 다시 로그인해 주세요.')
-      } else setNow(new Date().toISOString())
-    }
+    const tick = () => setNow(new Date().toISOString())
     const clock = setInterval(tick, 30000)
-    const expiry = setTimeout(
-      tick,
-      Math.min(2147483647, Math.max(0, Date.parse(session.expiresAt) - Date.now())),
-    )
     window.addEventListener('focus', tick)
     return () => {
       clearInterval(clock)
-      clearTimeout(expiry)
       window.removeEventListener('focus', tick)
     }
-  }, [session, endSession, lifetime])
+  }, [session])
 
   useEffect(() => {
     if (!session) return
@@ -232,15 +235,25 @@ export function useServer(
       setRepeat(undefined)
     }
   }
-  function logout() {
-    lifetime.abort()
-    // Invalidate the server token after immediately dropping the private view.
-    endSession('')
-    void createClient(baseUrl, session?.accessToken)
-      .logout()
-      .catch(() => {
-        // The token is memory-only and was already cleared locally.
-      })
+  async function logout() {
+    if (lock.current) return
+    lock.current = true
+    setBusy(true)
+    try {
+      await client.logout()
+      lifetime.abort()
+      endSession('')
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        lifetime.abort()
+        endSession('')
+      } else {
+        setMutationError(message(err))
+      }
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
   }
 
   const selected = key ? (archive?.key === key ? archive.data : undefined) : current

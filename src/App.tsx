@@ -185,6 +185,7 @@ function Dialog({
 export default function App() {
   const [session, setSession] = useState<Session>()
   const [message, setMessage] = useState('')
+
   const endSession = useCallback((reason: string) => {
     setMessage(reason)
     setSession(undefined)

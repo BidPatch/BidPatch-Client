@@ -49,6 +49,12 @@ export function LoginGate({ onLogin, message }: LoginGateProps) {
           name.current?.focus()
           return
         }
+        const length = [...secret].length
+        if (length < 8 || length > 128) {
+          setError('비밀번호를 8자 이상 128자 이하로 입력해 주세요.')
+          password.current.focus()
+          return
+        }
         await api.signup(displayName, address, secret)
         changeMode(false, '가입했어요. 방금 만든 비밀번호로 로그인해 주세요.')
       } else {
@@ -100,10 +106,12 @@ export function LoginGate({ onLogin, message }: LoginGateProps) {
               type="password"
               name="password"
               autoComplete={signup ? 'new-password' : 'current-password'}
+              aria-describedby={signup ? 'signup-password-guide' : undefined}
               required
               readOnly={busy}
             />
           </label>
+          {signup && <small id="signup-password-guide">비밀번호는 8자 이상 128자 이하로 입력해 주세요.</small>}
           {error && (
             <p className={styles.error} role="alert">
               {error}

@@ -48,6 +48,10 @@ const checklist = {
 async function mock(page) {
   const state = {
     expired: false,
+    signedIn: false,
+    signupRequests: 0,
+    rejectRefresh: false,
+    refreshes: 0,
     posted: [],
     marked: false,
     docs: [],
@@ -66,21 +70,35 @@ async function mock(page) {
     const id = url.searchParams.get('noticeVersionId') || 'nv2'
     const past = id === 'nv1'
     if (p === '/auth/signup') {
-      expect(req.postDataJSON()).toEqual({ name: user.name, email: user.email, password: 'test-abcdef' })
+      state.signupRequests++
+      expect(req.postDataJSON()).toEqual({ name: user.name, email: user.email, password: 'test-abc' })
       return json({ user }, 201)
     }
     if (p === '/auth/login') {
-      expect(req.postDataJSON()).toEqual({ email: user.email, password: 'test-abcdef' })
+      expect(req.postDataJSON()).toEqual({ email: user.email, password: 'test-abc' })
+      state.signedIn = true
       return json({
-        user,
         accessToken: 'fixture-only',
+        refreshToken: 'fixture-refresh-token',
         expiresAt: new Date(Date.now() + 600000).toISOString(),
       })
     }
-    expect(req.headers().authorization).toBe('Bearer fixture-only')
-    if (state.expired) return json({ code: 'TOKEN_EXPIRED' }, 401)
+    if (p === '/auth/refresh') {
+      expect(req.postDataJSON()).toEqual({ refreshToken: 'fixture-refresh-token' })
+      expect(req.headers().authorization).toBeUndefined()
+      if (!state.signedIn || state.rejectRefresh) return json({ code: 'AUTH_REQUIRED' }, 401)
+      state.refreshes++
+      state.expired = false
+      return json({
+        accessToken: 'fixture-refreshed',
+        expiresAt: new Date(Date.now() + 600000).toISOString(),
+      })
+    }
+    expect(req.headers().authorization).toMatch(/^Bearer fixture-(only|refreshed)$/)
+    if (state.expired) return json({ code: 'AUTH_REQUIRED' }, 401)
     if (p === '/auth/logout') {
       state.loggedOut = true
+      state.signedIn = false
       return done()
     }
     if (p === '/users/me') return json({ user })
@@ -224,7 +242,7 @@ async function mock(page) {
 }
 async function signIn(page) {
   await page.getByLabel('이메일').fill(user.email)
-  await page.getByLabel('비밀번호').fill('test-abcdef')
+  await page.getByLabel('비밀번호').fill('test-abc')
   await btn(page, '로그인').click()
 }
 test('인증, 업로드 재시도, 검토 갱신과 이력, 차수별 제출 표시 및 삭제', async ({ page }) => {
@@ -233,9 +251,15 @@ test('인증, 업로드 재시도, 검토 갱신과 이력, 차수별 제출 표
   await btn(page, '회원가입').click()
   await page.getByLabel('이름').fill(user.name)
   await page.getByLabel('이메일').fill(user.email)
-  await page.getByLabel('비밀번호').fill('test-abcdef')
+  await expect(page.getByText('비밀번호는 8자 이상 128자 이하로 입력해 주세요.')).toBeVisible()
+  await page.getByLabel('비밀번호').fill('test-ab')
+  await btn(page, '회원가입').click()
+  await expect(page.getByRole('alert')).toHaveText('비밀번호를 8자 이상 128자 이하로 입력해 주세요.')
+  expect(state.signupRequests).toBe(0)
+  await page.getByLabel('비밀번호').fill('test-abc')
   await btn(page, '회원가입').click()
   await expect(page.getByRole('status')).toContainText('가입했어요')
+  expect(state.signupRequests).toBe(1)
   await signIn(page)
   await expect(page.getByText('검토할 서류가 없어요')).toBeVisible()
   await expect(page.getByText('전자우편')).toBeVisible()
@@ -291,7 +315,34 @@ test('확장 프로그램 가져오기 결과와 세션 만료', async ({ page }
   await expect(page.getByText('종료로 제외')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
   state.expired = true
+  state.rejectRefresh = true
   await btn(page, '새로고침').click()
   await expect(page.getByText(/로그인이 만료되었습니다/)).toBeVisible()
   await expect(page.getByText('검증용 용역')).toHaveCount(0)
+})
+
+
+test('액세스 JWT를 갱신하고 페이지를 새로 열면 로그인을 요청한다', async ({ page }) => {
+  const state = await mock(page)
+  await page.goto('./#/notices')
+  await signIn(page)
+  await expect(page.getByText('검증용 용역')).toBeVisible()
+  state.expired = true
+  await btn(page, '새로고침').click()
+  await expect.poll(() => state.refreshes).toBe(1)
+  await expect(page.getByText('검증용 용역')).toBeVisible()
+
+  await page.reload()
+  await expect(btn(page, '로그인')).toBeVisible()
+  await expect(page.getByText('검증용 용역')).toHaveCount(0)
+  expect(state.refreshes).toBe(1)
+
+  await signIn(page)
+  await expect(page.getByText('검증용 용역')).toBeVisible()
+  state.expired = true
+  await btn(page, '내 계정').click()
+  await btn(page, '로그아웃').click()
+  await expect(btn(page, '로그인')).toBeVisible()
+  expect(state.refreshes).toBe(2)
+  expect(state.loggedOut).toBe(true)
 })

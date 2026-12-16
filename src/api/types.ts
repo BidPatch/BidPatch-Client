@@ -3,10 +3,15 @@ export interface User {
   name: string
   email: string
 }
-export interface Session {
-  user: User
+export interface AccessTokenResponse {
   accessToken: string
   expiresAt: string
+}
+export interface LoginResponse extends AccessTokenResponse {
+  refreshToken: string
+}
+export interface Session extends LoginResponse {
+  user: User
 }
 export interface Page<T> {
   items: T[]
