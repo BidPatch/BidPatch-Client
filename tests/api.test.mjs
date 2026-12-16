@@ -1,0 +1,138 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createClient, collect, ApiError } from '../src/api/client.ts'
+import { mergeItems, submissionUnits, loadNotice, inProgress } from '../src/api/notices.ts'
+import { demoSelection, createDemo, completeDemo } from '../src/demo.ts'
+import {
+  currentDocs,
+  replaceDocument,
+  deleteDocument,
+  setSubmission,
+  parseRoute,
+  hrefFor,
+} from '../src/workflow.ts'
+
+test('cursor pagination rejects loops and encodes identifiers and candidate revisions', async (t) => {
+  const urls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    urls.push(url)
+    assert.equal(init.headers.get('Authorization'), 'Bearer test')
+    if (init.method === 'POST') {
+      assert.equal(init.headers.get('Idempotency-Key'), 'import-1')
+      assert.deepEqual(JSON.parse(init.body), {
+        candidates: [{ noticeNumber: 'R001', officialRevision: '001' }],
+      })
+      return Response.json({ importId: 'job', status: 'QUEUED' })
+    }
+    return Response.json({ items: [urls.length], nextCursor: urls.length === 1 ? 'b& a' : null })
+  })
+  const client = createClient('/api/v1', 'test')
+  assert.deepEqual(await client.versions('a/b'), [1, 2])
+  assert.equal(urls[1], '/api/v1/tracked-notices/a%2Fb/versions?cursor=b%26+a')
+  assert.equal(
+    (await client.importNotices([{ noticeNumber: 'R001', officialRevision: '001' }], 'import-1'))
+      .importId,
+    'job',
+  )
+  await assert.rejects(
+    collect(async () => ({ items: [], nextCursor: 'same' })),
+    ApiError,
+  )
+})
+test('replacement sends a single file and latest document id, conflicts use safe local copy', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, '/api/v1/tracked-notices/tr/documents')
+    assert.equal(init.body.getAll('file').length, 1)
+    assert.equal(init.body.get('replacesDocumentId'), 'd1')
+    assert.equal(init.headers.get('Content-Type'), null)
+    assert.equal(init.headers.get('Idempotency-Key'), 'k1')
+    return Response.json(
+      { error: { code: 'DOCUMENT_NOT_CURRENT', message: 'private' } },
+      { status: 409 },
+    )
+  })
+  await assert.rejects(
+    createClient('/api/v1', 'test').upload('tr', new File(['data'], 'b.pdf'), 'd1', 'k1'),
+    (e) => e.status === 409 && e.code === 'DOCUMENT_NOT_CURRENT' && !e.message.includes('private'),
+  )
+})
+test('multi-step replacements never revive, empty state retains review and submission history', () => {
+  const initial = createDemo()[0]
+  const [first, other] = initial.documents
+  const middle = { ...first, id: 'B', replacesDocumentId: first.id }
+  const last = { ...first, id: 'C', replacesDocumentId: 'B' }
+  const all = replaceDocument(replaceDocument(initial.documents, middle), last)
+  const remaining = deleteDocument(deleteDocument(all, 'B'), 'C')
+  assert.deepEqual(currentDocs(remaining), [other])
+  const empty = completeDemo({ ...initial, documents: deleteDocument(remaining, other.id) })
+  assert.equal(empty.phase, 'NO_UPLOADS')
+  assert.equal(currentDocs(empty.documents).length, 0)
+  assert.equal(empty.history.length, 1)
+  const marked = setSubmission(empty, 'PRICE_BID', true)
+  const archived = demoSelection(marked, marked.versionId, 'demo-1')
+  assert.equal(archived.historical, true)
+  assert.deepEqual(archived.reviewDocumentIds, [first.id, other.id])
+  assert.equal(setSubmission(archived, 'PRICE_BID', false), archived)
+  assert.ok(marked.units.find((u) => u.code === 'PRICE_BID').markedAt)
+  assert.equal(
+    demoSelection(marked, 'system-v1').units.find((u) => u.code === 'PRICE_BID').markedAt,
+    null,
+  )
+})
+test('deep links retain historic review, import result and escaped ids', () => {
+  const route = {
+    page: 'detail',
+    tab: 'checklist',
+    id: 'tr',
+    itemId: 'item',
+    versionId: 'nv&1',
+    reviewId: 'r+1',
+  }
+  assert.deepEqual(parseRoute(hrefFor(route)), route)
+  assert.deepEqual(parseRoute('#/notices?importId=imp'), {
+    page: 'notices',
+    filter: 'import',
+    importId: 'imp',
+  })
+})
+test('unreviewed requirements, mismatched snapshots, in-flight jobs and revision guards', () => {
+  const check = {
+    status: 'READY',
+    noticeVersionId: 'nv',
+    checklist: { id: 'cl', noticeVersionId: 'nv', items: [{ id: 'req', title: '증빙', evidence: [] }] },
+  }
+  const review = { status: 'NO_UPLOADS', result: null }
+  assert.equal(mergeItems(check, review, [], (p) => p)[0].unreviewed, true)
+  assert.throws(
+    () => mergeItems(check, { status: 'READY', result: { checklistId: 'old' } }, [], (p) => p),
+    ApiError,
+  )
+  for (const phase of ['QUEUED', 'WAITING_FOR_CHECKLIST', 'RUNNING', 'COLLECTING'])
+    assert.ok(inProgress({ phase }))
+  assert.equal(inProgress({ phase: 'NO_UPLOADS' }), false)
+  assert.deepEqual(submissionUnits({ checklistStatus: 'RUNNING' }, { officialRevision: '001' }), [])
+  assert.throws(
+    () =>
+      submissionUnits(
+        { checklistStatus: 'READY', noticeVersionId: 'nv', officialRevision: '000' },
+        { id: 'nv', officialRevision: '001' },
+      ),
+    ApiError,
+  )
+})
+test('no latest version does not trigger nonexistent dependent resources', async () => {
+  const row = await loadNotice(
+    {
+      detail: async () => ({
+        trackedNoticeId: 'tr',
+        noticeNumber: 'R1',
+        latestVersion: null,
+        collectionStatus: 'RUNNING',
+      }),
+    },
+    'tr',
+    new Set(),
+  )
+  assert.equal(row.phase, 'COLLECTING')
+  assert.equal(row.revision, null)
+})

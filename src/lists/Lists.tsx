@@ -19,6 +19,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
+import ImportResults from './ImportResults'
 import type { ViewProps, Notice } from '../model'
 import { dateText } from '../data'
 import {
@@ -35,6 +36,7 @@ import type { FilterOption, SortOption } from './ListShared'
 import {
   changesFor,
   compareDeadlines,
+  comparisonNote,
   documentsFor,
   extensionOf,
   fileSize,
@@ -105,7 +107,15 @@ export default function Lists(props: ViewProps) {
   return <ListView key={`${page}:${props.route.filter ?? ''}`} {...props} page={page} />
 }
 
-function ListView({ notices, go, route, now, page }: ViewProps & { page: ListPage }) {
+function ListView({
+  notices,
+  go,
+  route,
+  now,
+  page,
+  live,
+  lookupImport,
+}: ViewProps & { page: ListPage }) {
   const initialFilter =
     page === 'notices' && ['active', 'urgent'].includes(route.filter ?? '') ? route.filter! : 'all'
   const [filter, setFilter] = useState(initialFilter)
@@ -138,7 +148,7 @@ function ListView({ notices, go, route, now, page }: ViewProps & { page: ListPag
       : page === 'changes'
         ? [
             { value: 'all', label: '전체', count: changes.length },
-            ...(['요건 변경', '마감 변경', '첨부 변경'] as const).map((category) => ({
+            ...(['요건 변경', '마감 변경', '첨부 변경', '일반 변경'] as const).map((category) => ({
               value: category,
               label: category,
               count: changes.filter((row) => row.change.category === category).length,
@@ -235,9 +245,8 @@ function ListView({ notices, go, route, now, page }: ViewProps & { page: ListPag
       sort === 'name'
         ? left.item.title.localeCompare(right.item.title, 'ko')
         : sort === 'priority'
-          ? priorities[left.item.status] - priorities[right.item.status] ||
-            compareDeadlines(left.notice, right.notice)
-          : compareDeadlines(left.notice, right.notice) ||
+          ? priorities[left.item.status] - priorities[right.item.status] || compareDeadlines(left, right)
+          : compareDeadlines(left, right) ||
             priorities[left.item.status] - priorities[right.item.status],
     )
   const visibleDocuments = documents
@@ -266,6 +275,7 @@ function ListView({ notices, go, route, now, page }: ViewProps & { page: ListPag
   }
   const count = counts[page]
   const total = totals[page]
+  const comparison = page === 'changes' ? comparisonNote(notices) : ''
   const hasPending = notices.some((notice) => notice.status === 'ACTIVE' && notice.phase !== 'READY')
 
   return (
@@ -336,8 +346,12 @@ function ListView({ notices, go, route, now, page }: ViewProps & { page: ListPag
             />
             <Summary
               icon={Clock3}
-              label="마감 임박 공고의 할 일"
-              value={tasks.filter((row) => isUrgent(row.notice, now)).length}
+              label="마감 임박 할 일"
+              value={
+                tasks.filter(({ deadline, notice }) =>
+                  isUrgent({ deadline, status: notice.status }, now),
+                ).length
+              }
               detail="오늘부터 3일 이내 마감"
               tone="blue"
             />
@@ -370,7 +384,7 @@ function ListView({ notices, go, route, now, page }: ViewProps & { page: ListPag
       </div>
 
       {page === 'notices' && route.filter === 'import' && (
-        <ImportGuide onClose={() => go({ page: 'notices' })} />
+        <ImportGuide notices={notices} go={go} route={route} live={live} lookupImport={lookupImport} />
       )}
 
       <section className={styles.listCard} aria-label={config.title}>
@@ -407,6 +421,7 @@ function ListView({ notices, go, route, now, page }: ViewProps & { page: ListPag
           sorts={config.sorts}
         />
         <ResultCount count={count} total={total} query={query} filtered={filtered} onReset={reset} />
+        {comparison && count > 0 && <p className={styles.listFooter}>{comparison}</p>}
         {count === 0 ? (
           <EmptyState
             title={
@@ -426,10 +441,10 @@ function ListView({ notices, go, route, now, page }: ViewProps & { page: ListPag
                 : page === 'notices'
                   ? '나라장터에서 BidPatch 확장으로 공고를 가져오면 이곳에 표시됩니다.'
                   : page === 'changes'
-                    ? '확인된 변경이 생기면 이전·이후 내용과 함께 이곳에 표시됩니다.'
+                    ? comparison || '확인된 변경이 생기면 이전·이후 내용과 함께 이곳에 표시됩니다.'
                     : page === 'tasks'
                       ? hasPending
-                        ? '수집·검토 중이거나 분석에 실패한 공고는 결과가 준비된 뒤 집계됩니다.'
+                        ? '검토가 끝난 요건만 집계합니다. 내 공고에서 서류를 추가하거나 검토 상태를 확인하세요.'
                         : '진행 공고의 준비된 체크리스트에 남은 확인·보완 항목이 없습니다.'
                       : '공고 상세의 검토 서류 탭에서 파일을 한 건씩 추가하세요.'
             }
@@ -485,7 +500,7 @@ function ListView({ notices, go, route, now, page }: ViewProps & { page: ListPag
       {page === 'tasks' && hasPending && count > 0 && (
         <div className={styles.note}>
           <Info size={16} aria-hidden="true" />
-          <span>수집·검토 중이거나 분석에 실패한 공고의 항목은 집계에서 제외됩니다.</span>
+          <span>검토 결과가 준비되지 않은 공고는 집계에서 제외됩니다.</span>
           <button type="button" onClick={() => go({ page: 'notices', filter: 'active' })}>
             진행 공고 확인
             <ArrowRight size={14} aria-hidden="true" />
@@ -566,9 +581,11 @@ function NoticeRows({ rows, go, now }: { rows: Notice[]; go: ViewProps['go']; no
                     <span className={styles.muted}>
                       {notice.phase === 'READY'
                         ? '검토할 요건 없음'
-                        : notice.phase === 'FAILED'
-                          ? '분석 결과 확인 필요'
-                          : '결과 준비 중'}
+                        : notice.phase === 'NO_UPLOADS'
+                          ? '서류 추가 필요'
+                          : notice.phase === 'FAILED'
+                            ? '분석 결과 확인 필요'
+                            : '결과 준비 중'}
                     </span>
                   )}
                 </td>
@@ -672,7 +689,7 @@ function ChangeRows({ rows, go }: { rows: ChangeRow[]; go: ViewProps['go'] }) {
 function TaskRows({ rows, go, now }: { rows: TaskRow[]; go: ViewProps['go']; now: string }) {
   return (
     <div className={styles.taskList}>
-      {rows.map(({ notice, item }) => (
+      {rows.map(({ notice, item, deadline }) => (
         <article className={styles.taskRow} key={`${notice.id}:${item.id}`}>
           <span className={`${styles.taskIcon} ${styles[itemTones[item.status]]}`}>
             <ListChecks size={20} aria-hidden="true" />
@@ -699,7 +716,7 @@ function TaskRows({ rows, go, now }: { rows: TaskRow[]; go: ViewProps['go']; now
             </button>
           </div>
           <div className={styles.taskSide}>
-            <Deadline notice={notice} now={now} />
+            <Deadline notice={{ deadline, status: notice.status }} now={now} />
             <button
               type="button"
               className={styles.secondaryButton}
@@ -732,7 +749,15 @@ function DocumentRows({ rows, go }: { rows: DocumentRow[]; go: ViewProps['go'] }
           {rows.map(({ notice, document, replaced }) => {
             const evidenceCount =
               notice.phase === 'READY'
-                ? notice.items.filter((item) => item.documentEvidence?.file === document.name).length
+                ? notice.items.filter((item) => {
+                    const evidence =
+                      item.documentEvidenceList ?? (item.documentEvidence ? [item.documentEvidence] : [])
+                    return evidence.some((entry) =>
+                      entry.documentId
+                        ? entry.documentId === document.id
+                        : !replaced && entry.file === document.name,
+                    )
+                  }).length
                 : 0
             return (
               <tr key={`${notice.id}:${document.id}`}>
@@ -793,7 +818,7 @@ function DocumentRows({ rows, go }: { rows: DocumentRow[]; go: ViewProps['go'] }
   )
 }
 
-function ImportGuide({ onClose }: { onClose: () => void }) {
+function ImportGuide(props: Omit<ViewProps, 'now'>) {
   return (
     <section className={styles.importGuide} aria-labelledby="bidpatch-import-title">
       <div className={styles.importHeading}>
@@ -807,7 +832,7 @@ function ImportGuide({ onClose }: { onClose: () => void }) {
         <button
           type="button"
           className={styles.iconButton}
-          onClick={onClose}
+          onClick={() => props.go({ page: 'notices' })}
           aria-label="확장 사용 안내 닫기"
         >
           <X size={18} aria-hidden="true" />
@@ -842,10 +867,13 @@ function ImportGuide({ onClose }: { onClose: () => void }) {
           </p>
         </li>
       </ol>
-      <p className={styles.importNote}>
-        <Sparkles size={15} aria-hidden="true" />
-        현재는 데모 화면입니다. 확장 프로그램의 실제 수집 연동은 후속으로 제공됩니다.
-      </p>
+      {!props.live && (
+        <p className={styles.importNote}>
+          <Sparkles size={15} aria-hidden="true" />
+          아래는 예시 결과입니다. 데모에서는 나라장터 공고를 수집하지 않습니다.
+        </p>
+      )}
+      <ImportResults key={props.route.importId} {...props} />
     </section>
   )
 }

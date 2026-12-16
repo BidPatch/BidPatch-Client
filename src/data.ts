@@ -106,6 +106,13 @@ export const initialNotices: Notice[] = [
     items: [
       {
         id: 'proof',
+        requirement: {
+          applicability: '입찰 참가자 공통',
+          requiredDocuments: ['실적증명서'],
+          criteria: '유사 사업 수행 실적 2건 이상',
+          dueAt: at('13T17:00'),
+          submissionMethod: '나라장터 전자제출',
+        },
         title: '유사 사업 실적증명서',
         status: 'NEEDS_UPDATE',
         reason: '요구 실적이 2건으로 늘었고 검토 서류에서는 1건을 확인했습니다.',
@@ -211,6 +218,13 @@ export const initialNotices: Notice[] = [
     items: [
       {
         id: 'joint',
+        requirement: {
+          applicability: '공동수급으로 참여하는 경우',
+          requiredDocuments: ['공동수급협정서'],
+          criteria: '공동수급체 구성원 확인',
+          dueAt: at('21T18:00'),
+          submissionMethod: '나라장터 전자제출',
+        },
         title: '공동수급협정서',
         status: 'CHECK',
         nextAction: '공동수급협정서 제출 대상 확인',

@@ -78,3 +78,37 @@ test('screenshots · README 화면과 직접 링크', async ({ page }) => {
     }
   }
 })
+
+test('교체본 삭제 후 이전 파일은 복원되지 않고 검토 이력과 차수는 보존된다', async ({ page }) => {
+  const sent = []
+  page.on('request', (req) => {
+    if (req.url().includes('/api/v1/')) sent.push(req.url())
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./#/detail?id=system&tab=documents')
+  await button(page, '교체').first().click()
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'proof-new.pdf', mimeType: 'application/pdf', buffer: Buffer.from('test') })
+  await button(page, '교체하고 재검토').click()
+  await button(page, 'proof-new.pdf 삭제').click()
+  await expect(page.getByText(/이전 파일은 자동으로 복구되지 않습니다/)).toBeVisible()
+  await button(page, '삭제 확인').click()
+  await expect(button(page, '실적증명서.pdf 삭제')).toHaveCount(0)
+  await button(page, '사업자등록증.pdf 삭제').click()
+  await button(page, '삭제 확인').click()
+  await expect(page.getByText('검토할 서류가 없어요')).toBeVisible()
+  await page.getByLabel('검토 이력').selectOption('demo-1')
+  await expect(page.getByText(/선택한 검토에 사용한 서류/)).toBeVisible()
+  await expect(page.locator('input[type=file]')).toHaveCount(0)
+  await tab(page, /체크리스트/).click()
+  await expect(page.getByRole('heading', { name: /요건별 검토 결과/ })).toBeVisible()
+  await expect(page.getByText('검토할 서류가 없어요')).toHaveCount(0)
+  await page.getByLabel('공고 버전').selectOption('system-v1')
+  await expect(page.getByText('유사 사업 수행 실적 1건 이상')).toBeVisible()
+  await expect(page.getByRole('button', { name: '추적 해제', exact: true })).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
+  await button(page, '최신 기록 보기').click()
+  await expect(page.getByText('검토할 서류가 없어요')).toBeVisible()
+  expect(sent).toEqual([])
+})

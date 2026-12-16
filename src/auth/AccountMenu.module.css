@@ -18,6 +18,29 @@
 .modal::backdrop {
   background: #201c3d66;
 }
+.gate {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding-block: 24px;
+}
+.card {
+  max-height: none;
+  box-shadow: 0 12px 40px #2118450d;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 28px;
+  font-size: 23px;
+  letter-spacing: -0.045em;
+  color: #5842c6;
+  font-weight: 810;
+}
+.card h1 {
+  font-size: 22px;
+}
 .heading {
   display: flex;
   align-items: center;

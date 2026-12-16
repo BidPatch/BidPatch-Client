@@ -1,3 +1,4 @@
+import type { ImportResult, Requirement, ReviewRun, Version, Attachment } from './api/types.ts'
 export type Page = 'home' | 'notices' | 'changes' | 'tasks' | 'documents' | 'detail'
 export type Tab = 'checklist' | 'changes' | 'documents' | 'submission'
 export interface Route {
@@ -5,25 +6,53 @@ export interface Route {
   id?: string
   tab?: Tab
   itemId?: string
+  importId?: string
+  versionId?: string
+  reviewId?: string
   filter?: string
 }
 export type Go = (route: Route) => void
 export type Status = 'MET' | 'NEEDS_UPDATE' | 'MISSING' | 'CHECK'
-export type Phase = 'READY' | 'COLLECTING' | 'REVIEWING' | 'FAILED'
-export interface Evidence { file: string; location: string; excerpt: string }
+export type Phase =
+  | 'READY'
+  | 'COLLECTING'
+  | 'REVIEWING'
+  | 'FAILED'
+  | 'NO_UPLOADS'
+  | 'WAITING_FOR_CHECKLIST'
+  | 'QUEUED'
+  | 'RUNNING'
+export interface Evidence {
+  file: string
+  location: string
+  excerpt: string
+  attachmentId?: string
+  noticeVersionId?: string
+  documentId?: string
+}
 export interface Item {
   id: string
   title: string
   status: Status
   reason: string
   nextAction: string
+  unreviewed?: boolean
+  requirement?: Requirement
+  noticeEvidenceList?: Evidence[]
+  documentEvidenceList?: Evidence[]
   noticeEvidence: Evidence
   documentEvidence?: Evidence
 }
 export interface Change {
   id: string
-  category: '요건 변경' | '마감 변경' | '첨부 변경'
+  category: '요건 변경' | '마감 변경' | '첨부 변경' | '일반 변경'
   summary: string
+  beforeList?: Evidence[]
+  afterList?: Evidence[]
+  beforeIds?: string[]
+  afterIds?: string[]
+  fromVersionId?: string
+  toVersionId?: string
   before: Evidence
   after: Evidence
   detectedAt: string
@@ -35,9 +64,15 @@ export interface Doc {
   uploadedAt: string
   size: number
   replacesDocumentId?: string
+  current?: boolean
   file?: File
 }
-export interface Unit { code: string; label: string; markedAt: string | null }
+export interface Unit {
+  applicability?: string | null
+  code: string
+  label: string
+  markedAt: string | null
+}
 export interface Notice {
   id: string
   title: string
@@ -48,6 +83,18 @@ export interface Notice {
   version: number
   deadline: string | null
   status: 'ACTIVE' | 'ENDED' | 'UNKNOWN'
+  versionId?: string
+  versions?: Version[]
+  reviewDocumentIds?: string[]
+  history?: ReviewRun[]
+  reviewId?: string
+  historical?: boolean
+  checklistStatus?: string
+  comparisonStatus?: string
+  sourceUrl?: string | null
+  demandAgency?: string | null
+  attachments?: Attachment[]
+  failure?: string
   phase: Phase
   items: Item[]
   changes: Change[]
@@ -55,6 +102,8 @@ export interface Notice {
   units: Unit[]
 }
 export interface ViewProps {
+  live?: boolean
+  lookupImport?: (id: string) => Promise<ImportResult>
   notices: Notice[]
   go: Go
   route: Route
@@ -62,6 +111,11 @@ export interface ViewProps {
 }
 export interface DetailProps extends ViewProps {
   notice: Notice
+  busy?: boolean
+  untrack?: () => void
+  download?: (doc: Doc) => void
+  attachment?: (id: string, name: string, versionId: string) => void
+  selectVersion?: (id: string, reviewId?: string) => void
   upload: (file: File, replacesDocumentId?: string) => void
   remove: (documentId: string) => void
   mark: (unitCode: string, submitted: boolean) => void

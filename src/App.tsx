@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  RefreshCw,
   Menu,
   X,
   ArrowLeft,
@@ -19,12 +20,23 @@ import {
   PanelLeftOpen,
 } from 'lucide-react'
 import Dashboard from './dashboard/Dashboard'
-import AccountMenu from './auth/AccountMenu'
+import { live } from './api/client'
+import { saveFile, useServer } from './api/useServer'
+import type { Session } from './api/types'
+import { createDemo, completeDemo, demoSelection } from './demo'
+import AccountMenu, { LoginGate } from './auth/AccountMenu'
 import Lists from './lists/Lists'
 import NoticeDetail from './detail/NoticeDetail'
 import type { Doc, Go, Notice, Route, ViewProps } from './model'
-import { dateText, demoNow, initialNotices } from './data'
-import { currentDocs, finishReview, hrefFor, parseRoute, setSubmission } from './workflow'
+import { dateText, demoNow } from './data'
+import {
+  currentDocs,
+  deleteDocument,
+  replaceDocument,
+  hrefFor,
+  parseRoute,
+  setSubmission,
+} from './workflow'
 
 const navigation = [
   { page: 'home', title: '대시보드', Icon: LayoutDashboard },
@@ -36,7 +48,7 @@ const navigation = [
 const overlays = {
   search: '공고 검색',
   notifications: '알림',
-  help: '데모 이용 안내',
+  help: live ? '이용 안내' : '데모 이용 안내',
 }
 type Overlay = keyof typeof overlays
 
@@ -137,7 +149,16 @@ function Dialog({
               ))}
           </>
         )}
-        {kind === 'help' && (
+        {kind === 'help' && live && (
+          <>
+            <p>확장 프로그램에서 공고를 가져오고 공고별로 제출 요건과 정정 근거를 확인하세요.</p>
+            <p>검토 서류는 서버에 전송됩니다. 실제 제출은 나라장터에서 진행한 뒤 직접 표시하세요.</p>
+            <button className="bp-primary" onClick={() => go({ page: 'notices', filter: 'import' })}>
+              가져오기 결과 확인
+            </button>
+          </>
+        )}
+        {kind === 'help' && !live && (
           <>
             <p>데모 기준일은 2026년 12월 12일입니다. 공고와 검토 결과는 시연용입니다.</p>
             <p>
@@ -162,8 +183,27 @@ function Dialog({
 }
 
 export default function App() {
+  const [session, setSession] = useState<Session>()
+  const [message, setMessage] = useState('')
+  const endSession = useCallback((reason: string) => {
+    setMessage(reason)
+    setSession(undefined)
+  }, [])
+  if (live && !session) return <LoginGate message={message} onLogin={setSession} />
+  return <Workspace session={session} endSession={endSession} />
+}
+
+function Workspace({
+  session,
+  endSession,
+}: {
+  session?: Session
+  endSession: (message: string) => void
+}) {
   const [route, setRoute] = useState<Route>(() => parseRoute(location.hash))
-  const [notices, setNotices] = useState(initialNotices)
+  const [demo, setNotices] = useState<Notice[]>(() => (live ? [] : createDemo()))
+  const server = useServer(session, route, endSession)
+  const notices = live ? server.notices : demo
   const [overlay, show] = useState<Overlay>()
   const [menu, setMenu] = useState(false)
   const [compact, setCompact] = useState(false)
@@ -171,7 +211,10 @@ export default function App() {
   const [toast, setToast] = useState('')
   const timers = useRef(new Map<string, number>())
   const main = useRef<HTMLElement>(null)
-  const selected = notices.find((n) => n.id === route.id)
+  const current = notices.find((n) => n.id === route.id)
+  const selected = live
+    ? server.selected
+    : current && demoSelection(current, route.versionId, route.reviewId)
   const title = navigation.find((n) => n.page === route.page)?.title ?? selected?.title ?? '공고 상세'
   useEffect(() => {
     const jobs = timers.current
@@ -221,20 +264,32 @@ export default function App() {
   const go: Go = (target) => {
     show(undefined)
     setMenu(false)
-    const href = hrefFor(target)
+    const sameDetail = target.page === 'detail' && target.id === route.id && !('versionId' in target)
+    const href = hrefFor(
+      sameDetail ? { ...target, versionId: route.versionId, reviewId: route.reviewId } : target,
+    )
     if (location.hash === href) window.scrollTo(0, 0)
-    else location.hash = href
+    else {
+      location.hash = href
+      setRoute(parseRoute(href))
+    }
   }
   function update(id: string, transform: (n: Notice) => Notice) {
     setNotices((all) => all.map((n) => (n.id === id ? transform(n) : n)))
   }
   function review(n: Notice, documents: Doc[]) {
+    if (!currentDocs(documents).length) {
+      clearTimeout(timers.current.get(n.id))
+      update(n.id, (old) => completeDemo({ ...old, documents }))
+      setToast('검토할 서류가 없습니다. 이전 검토 기록은 유지됩니다.')
+      return
+    }
     update(n.id, (old) => ({ ...old, documents, phase: 'REVIEWING' }))
     clearTimeout(timers.current.get(n.id))
     timers.current.set(
       n.id,
       window.setTimeout(() => {
-        update(n.id, finishReview)
+        update(n.id, completeDemo)
         timers.current.delete(n.id)
         setToast('모의 검토 완료 · ' + n.title)
       }, 1800),
@@ -242,13 +297,21 @@ export default function App() {
     setToast('모의 검토 중 · 파일은 외부로 전송되지 않습니다.')
   }
   function upload(file: File, replacesDocumentId?: string) {
-    if (!selected) return
+    if (!selected || selected.historical) return
     if (
       replacesDocumentId &&
       !currentDocs(selected.documents).some((d) => d.id === replacesDocumentId)
     ) {
       setToast('최신 파일을 선택해 주세요.')
       return
+    }
+    if (live) {
+      const key = crypto.randomUUID()
+      return void server.mutate(selected.id, async () => {
+        await server.client.upload(selected.id, file, replacesDocumentId, key)
+        if (replacesDocumentId) server.excluded(selected.id).add(replacesDocumentId)
+        setToast('서류가 등록되었습니다.')
+      })
     }
     const next = {
       id: crypto.randomUUID(),
@@ -258,17 +321,33 @@ export default function App() {
       file,
       replacesDocumentId,
     }
-    review(selected, [next, ...selected.documents])
+    review(selected, replaceDocument(selected.documents, next))
   }
   function remove(id: string) {
-    if (!selected) return
-    review(
-      selected,
-      selected.documents.filter((d) => d.id !== id),
-    )
+    if (!selected || selected.historical) return
+    if (live)
+      return void server.mutate(selected.id, async () => {
+        await server.client.remove(selected.id, id)
+        setToast('서류를 삭제했습니다.')
+      })
+    review(selected, deleteDocument(selected.documents, id))
   }
   function mark(code: string, submitted: boolean) {
-    if (!selected || selected.phase !== 'READY' || selected.revision === null) return
+    if (
+      !selected ||
+      selected.historical ||
+      !selected.versionId ||
+      selected.checklistStatus !== 'READY' ||
+      selected.revision === null
+    )
+      return
+    if (live) {
+      const versionId = selected.versionId
+      return void server.mutate(selected.id, async () => {
+        await server.client.mark(selected.id, code, versionId, submitted)
+        setToast(submitted ? '제출 완료 표시를 저장했습니다.' : '제출 표시를 해제했습니다.')
+      })
+    }
     update(selected.id, (n) => setSubmission(n, code, submitted))
     setToast(
       submitted
@@ -276,15 +355,41 @@ export default function App() {
         : '직접 표시를 해제했습니다.',
     )
   }
+  function untrack() {
+    if (!selected || selected.historical) return
+    const done = () => {
+      if (parseRoute(location.hash).id === selected.id) go({ page: 'notices' })
+      setToast('공고 추적을 해제했습니다.')
+    }
+    if (live)
+      return void server.mutate(
+        selected.id,
+        async () => {
+          await server.client.untrack(selected.id)
+          done()
+        },
+        true,
+      )
+    clearTimeout(timers.current.get(selected.id))
+    setNotices((all) => all.filter((n) => n.id !== selected.id))
+    done()
+  }
   function resetWorkspace() {
     timers.current.forEach((timer) => clearTimeout(timer))
     timers.current.clear()
-    setNotices(initialNotices)
+    setNotices(createDemo())
     setAlertDot(true)
     setToast('데모 계정 전환으로 예시 공고를 초기화했습니다.')
     go({ page: 'home' })
   }
-  const view = { notices, route, go, now: demoNow }
+  const view = {
+    notices,
+    route,
+    go,
+    now: live ? server.now : demoNow,
+    live,
+    lookupImport: live ? server.lookupImport : undefined,
+  }
   return (
     <div className={'bp-app' + (menu ? ' bp-open' : '') + (compact ? ' bp-compact' : '')}>
       {menu && <button className="bp-backdrop" aria-label="메뉴 닫기" onClick={() => setMenu(false)} />}
@@ -336,11 +441,11 @@ export default function App() {
               setMenu(false)
               show('help')
             }}
-            title="데모 이용 안내"
-            aria-label="데모 이용 안내"
+            title={overlays.help}
+            aria-label={overlays.help}
           >
             <CircleHelp size={19} />
-            <span>데모 이용 안내</span>
+            <span>{overlays.help}</span>
           </button>
           <button
             className="bp-fold"
@@ -371,13 +476,18 @@ export default function App() {
           ) : (
             <h1>{title}</h1>
           )}
-          <button className="bp-demo" onClick={() => show('help')} title="데모 이용 안내">
-            데모
-          </button>
+          {!live && (
+            <button className="bp-demo" onClick={() => show('help')} title={overlays.help}>
+              데모
+            </button>
+          )}
           <div className="bp-actions">
             <span className="bp-date">
               <CalendarDays size={16} />
-              2026년 12월 12일 토요일
+              {new Date(view.now).toLocaleDateString('ko-KR', {
+                dateStyle: 'full',
+                timeZone: 'Asia/Seoul',
+              })}
             </span>
             <button
               className="bp-square"
@@ -399,17 +509,69 @@ export default function App() {
               <Bell size={21} />
               {alertDot && <i />}
             </button>
-            <AccountMenu onSessionChange={resetWorkspace} />
+            {live && (
+              <button
+                className="bp-square"
+                aria-label="새로고침"
+                title="서버에서 다시 불러오기"
+                disabled={server.busy}
+                onClick={server.retry}
+              >
+                <RefreshCw size={18} />
+              </button>
+            )}
+            <AccountMenu
+              session={session && { ...session, user: server.user ?? session.user }}
+              onSessionChange={live ? server.logout : resetWorkspace}
+            />
           </div>
         </header>
-        {route.page === 'home' ? (
+        {live && server.mutationError && (
+          <div className="bp-message" role="alert">
+            {server.mutationError}
+            {server.repeat && <button onClick={server.repeat}>같은 요청 다시 시도</button>}
+            <button onClick={server.dismiss}>닫기</button>
+          </div>
+        )}
+        {live && server.error && (
+          <div className="bp-message" role="alert">
+            {server.error}
+            <button onClick={server.retry}>다시 불러오기</button>
+          </div>
+        )}
+        {live && server.pending ? (
+          <div className="bp-message" role="status">
+            공고 정보를 불러오고 있습니다.
+          </div>
+        ) : live && !server.ready ? null : route.page === 'home' ? (
           <Dashboard {...view} />
         ) : route.page === 'detail' ? (
           selected ? (
             <NoticeDetail
-              key={selected.id}
+              key={JSON.stringify([selected.id, selected.versionId, selected.reviewId])}
               {...view}
               notice={selected}
+              busy={live && server.busy}
+              untrack={untrack}
+              selectVersion={(id, reviewId) =>
+                go({
+                  ...route,
+                  itemId: undefined,
+                  versionId: id === current?.versionId && !reviewId ? undefined : id,
+                  reviewId,
+                })
+              }
+              download={(doc) => {
+                if (live)
+                  void server.download((client) => client.download(selected.id, doc.id), doc.name)
+                else if (doc.file) saveFile(doc.file, doc.name)
+              }}
+              attachment={
+                live
+                  ? (id, name, version) =>
+                      void server.download((client) => client.attachment(selected.id, version, id), name)
+                  : undefined
+              }
               upload={upload}
               remove={remove}
               mark={mark}

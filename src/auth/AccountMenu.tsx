@@ -1,12 +1,142 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { CircleUserRound, X } from 'lucide-react'
+import { api } from '../api/client'
+import type { Session } from '../api/types'
 import { createAccounts, sample } from './accounts'
 import styles from './AccountMenu.module.css'
 
-export default function AccountMenu({ onSessionChange }: { onSessionChange: () => void }) {
+interface LoginGateProps {
+  onLogin: (session: Session) => void
+  message?: string
+}
+
+export function LoginGate({ onLogin, message }: LoginGateProps) {
+  const [signup, setSignup] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState(message)
+  const name = useRef<HTMLInputElement>(null)
+  const email = useRef<HTMLInputElement>(null)
+  const password = useRef<HTMLInputElement>(null)
+  const title = signup ? '회원가입' : '로그인'
+
+  useEffect(() => {
+    document.title = title + ' · BidPatch'
+  }, [title])
+
+  function changeMode(nextSignup: boolean, success = '') {
+    setSignup(nextSignup)
+    setError('')
+    setNotice(success)
+    if (password.current) password.current.value = ''
+    if (!nextSignup) (success ? password : email).current?.focus()
+  }
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || !email.current || !password.current) return
+    const address = email.current.value.trim()
+    const secret = password.current.value
+    const displayName = name.current?.value.trim()
+    setNotice('')
+    setError('')
+    setBusy(true)
+    try {
+      if (signup) {
+        if (!displayName) {
+          setError('이름을 입력해 주세요.')
+          name.current?.focus()
+          return
+        }
+        await api.signup(displayName, address, secret)
+        changeMode(false, '가입했어요. 방금 만든 비밀번호로 로그인해 주세요.')
+      } else {
+        onLogin(await api.login(address, secret))
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '잠시 후 다시 시도해 주세요.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <main className={styles.gate}>
+      <section className={`${styles.modal} ${styles.card}`} aria-labelledby="login-title">
+        <div className={styles.brand}>
+          <img src="./mark.svg" alt="" width="33" height="33" />
+          BidPatch
+        </div>
+        <h1 id="login-title">{title}</h1>
+        {notice && (
+          <p className={styles.success} role="status">
+            {notice}
+          </p>
+        )}
+        <form onSubmit={submit} aria-busy={busy}>
+          {signup && (
+            <label>
+              이름
+              <input ref={name} name="name" autoComplete="name" required readOnly={busy} autoFocus />
+            </label>
+          )}
+          <label>
+            이메일
+            <input
+              ref={email}
+              type="email"
+              name="email"
+              autoComplete="username"
+              spellCheck={false}
+              required
+              readOnly={busy}
+            />
+          </label>
+          <label>
+            비밀번호
+            <input
+              ref={password}
+              type="password"
+              name="password"
+              autoComplete={signup ? 'new-password' : 'current-password'}
+              required
+              readOnly={busy}
+            />
+          </label>
+          {error && (
+            <p className={styles.error} role="alert">
+              {error}
+            </p>
+          )}
+          <button className={styles.primary} type="submit" disabled={busy}>
+            {busy ? '확인 중…' : title}
+          </button>
+          <button
+            className={styles.switchMode}
+            type="button"
+            disabled={busy}
+            onClick={() => changeMode(!signup)}
+          >
+            {signup ? '로그인으로 돌아가기' : '회원가입'}
+          </button>
+        </form>
+      </section>
+    </main>
+  )
+}
+
+interface AccountMenuProps {
+  onSessionChange: () => void
+  session?: Session
+}
+
+export default function AccountMenu({ onSessionChange, session: serverSession }: AccountMenuProps) {
   const [authenticate] = useState(createAccounts)
-  const [session, setSession] = useState('')
+  const [demoEmail, setDemoEmail] = useState('')
+  const user = serverSession?.user
+  const signedIn = Boolean(user || demoEmail)
+  const identity: string = user?.name || user?.email || demoEmail
   const [signup, setSignup] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -15,7 +145,7 @@ export default function AccountMenu({ onSessionChange }: { onSessionChange: () =
   const address = useRef<HTMLInputElement>(null)
   const password = useRef<HTMLInputElement>(null)
   const pending = useRef<AbortController | null>(null)
-  const title = session ? '내 계정' : signup ? '회원가입' : '로그인'
+  const title = signedIn ? '내 계정' : signup ? '회원가입' : '로그인'
 
   function reset(nextSignup = false) {
     pending.current?.abort()
@@ -36,7 +166,7 @@ export default function AccountMenu({ onSessionChange }: { onSessionChange: () =
 
   function changeSession(email: string) {
     close()
-    setSession(email)
+    if (!user) setDemoEmail(email)
     onSessionChange()
   }
 
@@ -86,14 +216,18 @@ export default function AccountMenu({ onSessionChange }: { onSessionChange: () =
       <button
         type="button"
         className="bp-account"
-        aria-label={session ? '내 계정' : '로그인'}
+        aria-label={signedIn ? '내 계정' : '로그인'}
         aria-haspopup="dialog"
         onClick={() => dialog.current?.showModal()}
       >
         <b aria-hidden="true">
-          {session ? session[0].toUpperCase() : <CircleUserRound className={styles.icon} size={22} />}
+          {identity ? (
+            Array.from(identity)[0].toUpperCase()
+          ) : (
+            <CircleUserRound className={styles.icon} size={22} />
+          )}
         </b>
-        <span>{session ? '내 계정' : '로그인'}</span>
+        <span>{signedIn ? '내 계정' : '로그인'}</span>
       </button>
       {createPortal(
         <dialog
@@ -108,20 +242,26 @@ export default function AccountMenu({ onSessionChange }: { onSessionChange: () =
         >
           <div className={styles.heading}>
             <h2 id="account-title">{title}</h2>
-            <span>데모</span>
+            {!user && <span>데모</span>}
             <button type="button" aria-label="닫기" onClick={close}>
               <X size={20} />
             </button>
           </div>
-          <p id="account-info" className={styles.info}>
-            {session
-              ? '로그아웃하면 작업 내용이 초기화돼요.'
-              : '실제 개인정보나 비밀번호는 사용하지 마세요. 로그인하면 작업 내용이 초기화돼요.'}{' '}
-            새로고침하면 가입한 계정과 작업 내용이 사라져요.
-          </p>
-          {session ? (
+          {user ? (
+            <p id="account-info" className={styles.info}>
+              {user.name}
+            </p>
+          ) : (
+            <p id="account-info" className={styles.info}>
+              {demoEmail
+                ? '로그아웃하면 작업 내용이 초기화돼요.'
+                : '실제 개인정보나 비밀번호는 사용하지 마세요. 로그인하면 작업 내용이 초기화돼요.'}{' '}
+              새로고침하면 가입한 계정과 작업 내용이 사라져요.
+            </p>
+          )}
+          {signedIn ? (
             <>
-              <p className={styles.identity}>{session}</p>
+              <p className={styles.identity}>{user?.email ?? demoEmail}</p>
               <button className={styles.primary} onClick={() => changeSession('')}>
                 로그아웃
               </button>

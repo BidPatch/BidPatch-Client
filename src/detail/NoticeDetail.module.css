@@ -352,3 +352,18 @@
 
 .sampleProof { display:inline-flex; align-items:center; gap:7px; padding:10px 14px; margin-top:14px; font-size:14px; font-weight:650; color:#5941c8; background:#f0edff; border-radius:9px; }
 .sampleProof:hover { background:#e6e0ff; }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 14px; color: var(--muted); font-size: 13px; }
+.controls:empty { display: none; }
+.controls label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.controls select { font: inherit; color: var(--ink); max-width: 100%; padding: 6px; border: 1px solid var(--line); border-radius: 7px; background: white; }
+.sources { margin-top: 13px; font-size: 13px; }
+.sources summary { cursor: pointer; color: var(--purple); }
+.noticeMain, .noticeMeta, .relatedChange, .evidenceLabel, .requirement { overflow-wrap: anywhere; }
+.requirement { display: grid; gap: 6px; margin: 0 0 14px; font-size: 13px; }
+.requirement div { display: grid; grid-template-columns: 72px minmax(0,1fr); }
+.requirement dt { color: var(--muted); }
+.requirement dd { margin: 0; white-space: pre-line; }
+.evidenceGroup { display: grid; gap: 10px; min-width: 0; }
+.linkGroup { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.relatedChange { text-align: left; }
+.dialogFooter, .documentActions { gap: 8px; flex-wrap: wrap; }
