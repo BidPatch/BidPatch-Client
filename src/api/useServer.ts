@@ -36,9 +36,7 @@ export function useServer(
       },
       session
         ? async () => {
-            const refreshed = await createClient(baseUrl, undefined, lifetime.signal).refresh(
-              session.refreshToken,
-            )
+            const refreshed = await createClient(baseUrl, undefined, lifetime.signal).refresh()
             return refreshed.accessToken
           }
         : undefined,

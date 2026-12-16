@@ -7,10 +7,7 @@ export interface AccessTokenResponse {
   accessToken: string
   expiresAt: string
 }
-export interface LoginResponse extends AccessTokenResponse {
-  refreshToken: string
-}
-export interface Session extends LoginResponse {
+export interface Session extends AccessTokenResponse {
   user: User
 }
 export interface Page<T> {
