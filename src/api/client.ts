@@ -8,6 +8,7 @@ import type {
   Page,
   Review,
   Session,
+  StartReviewResponse,
   Submission,
   Submissions,
   Tracked,
@@ -27,7 +28,8 @@ function checkAccessToken<T extends AccessTokenResponse>(response: T): T {
 
 const errors: Record<string, string> = {
   DOCUMENT_NOT_CURRENT: '이미 보완되었거나 삭제된 서류입니다. 최신 파일을 확인해 주세요.',
-  CHECKLIST_NOT_READY: '체크리스트가 준비된 후에 표시할 수 있습니다.',
+  CHECKLIST_NOT_READY: '체크리스트가 준비된 후에 실행할 수 있습니다.',
+  NO_UPLOADED_DOCUMENTS: '검토할 서류가 없습니다. 먼저 서류를 업로드해 주세요.',
   OFFICIAL_REVISION_REQUIRED: '공식 차수가 확인되지 않았습니다.',
   RESOURCE_NOT_FOUND: '항목이 삭제되었거나 접근할 수 없습니다.',
   EMAIL_ALREADY_EXISTS: '이미 가입된 이메일입니다.',
@@ -224,6 +226,8 @@ export function createClient(
         {},
         true,
       ),
+    startReview: (id: string) =>
+      request<StartReviewResponse>(path(id) + '/review-results', { method: 'POST' }),
     review: async (id: string, noticeVersionId: string, reviewId?: string) => {
       const load = (cursor?: string) =>
         request<Review>(path(id) + '/review-results' + query({ noticeVersionId, reviewId, cursor }))

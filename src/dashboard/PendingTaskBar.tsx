@@ -14,6 +14,8 @@ export default function PendingTaskBar({ notices, go, supplementCount, checkCoun
     (n.checklistStatus === 'FAILED' || !n.unavailable?.length)).length
   const noUploads = notices.filter((n) => n.status === 'ACTIVE' && n.phase === 'NO_UPLOADS' &&
     !n.unavailable?.includes('검토 결과')).length
+  const notRequested = notices.filter((n) => n.status === 'ACTIVE' && n.phase === 'NOT_REQUESTED' &&
+    !n.unavailable?.includes('검토 결과')).length
   const running = notices.filter((n) => n.status === 'ACTIVE' &&
     ['QUEUED', 'RUNNING', 'REVIEWING', 'WAITING_FOR_CHECKLIST', 'COLLECTING'].includes(n.phase)).length
   const incomplete = running || failed || unavailable.includes('검토 결과') || unavailable.includes('체크리스트')
@@ -21,6 +23,7 @@ export default function PendingTaskBar({ notices, go, supplementCount, checkCoun
     unavailable.length > 0 && unavailable.join('·') + ' 조회 불가',
     failed > 0 && '조회·분석 실패 ' + failed + '건',
     running > 0 && '수집·검토 중 ' + running + '건',
+    notRequested > 0 && '서류 검토 실행 전 ' + notRequested + '건',
     noUploads > 0 && '검토 서류 미등록 ' + noUploads + '건',
   ].filter(Boolean)
 
@@ -36,7 +39,7 @@ export default function PendingTaskBar({ notices, go, supplementCount, checkCoun
               <span><i className={s.check} />직접 확인 필요 <b>{checkCount}건</b></span>
             </>
           ) : incomplete ? '일부 공고의 검토 결과를 확인할 수 없어요.' :
-            noUploads ? '검토한 서류 기준' : '현재 미처리 업무가 없습니다.'}
+            noUploads || notRequested ? '검토한 서류 기준' : '현재 미처리 업무가 없습니다.'}
         </span>
         <span className={s.seeAll}>전체 보기 <ArrowRight size={16} /></span>
       </button>
