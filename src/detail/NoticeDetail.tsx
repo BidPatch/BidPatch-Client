@@ -30,6 +30,7 @@ import {
 import type { Change, DetailProps, Doc, Evidence, Item, Status, Tab } from '../model'
 import { dateText, daysLeft } from '../data'
 import { currentDocs } from '../workflow'
+import { formatExcerpt } from './excerpt'
 import styles from './NoticeDetail.module.css'
 
 const statusInfo: Record<
@@ -184,7 +185,7 @@ function EvidenceCard({
       </div>
       {evidence ? (
         <>
-          <blockquote>{evidence.excerpt}</blockquote>
+          <blockquote>{formatExcerpt(evidence.excerpt)}</blockquote>
           <button className={styles.evidenceFile} onClick={() => onOpen(evidence)}>
             <Paperclip size={13} aria-hidden="true" />
             <span>{evidence.file}</span>
@@ -251,7 +252,7 @@ function EvidenceDialog({
           <FileText size={14} aria-hidden="true" />
           {evidence.location}
         </span>
-        <blockquote>{evidence.excerpt}</blockquote>
+        <blockquote>{formatExcerpt(evidence.excerpt)}</blockquote>
         <p className={styles.muted}>최종 판단 전 해당 문서의 전체 내용도 함께 확인해 주세요.</p>
       </div>
       <div className={styles.dialogFooter}>

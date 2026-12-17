@@ -179,6 +179,12 @@ test('detail tabs render on valid, unavailable and pending notice data', async (
   const listHtml = render(lists, { route: { page: 'notices' }, notices: [notRequested] })
   assert.match(listHtml, /서류 검토 실행 전/)
   assert.match(listHtml, /검토 실행 필요/)
+
+  const { formatExcerpt } = await server.ssrLoadModule('/src/detail/excerpt.ts')
+  assert.equal(formatExcerpt('단종·유지관\n리 종료 예정'), '단종·유지관 리 종료 예정')
+  assert.equal(formatExcerpt('유효기간: 2026-12-10 ~ 2028-12-\n09'), '유효기간: 2026-12-10 ~ 2028-12-09')
+  assert.equal(formatExcerpt('항목 | 금액\n실적 | 3,000만원'), '항목 | 금액\n실적 | 3,000만원')
+  assert.equal(formatExcerpt('1. 상주인력\n2. 비상연락망'), '1. 상주인력\n2. 비상연락망')
 })
 
 test('빈 목록과 기존 목록의 등록 영역, 예전 링크 및 직접 등록 결과', async () => {
