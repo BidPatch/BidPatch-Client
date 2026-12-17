@@ -21,7 +21,7 @@ export interface Failure {
   retryable?: boolean
 }
 export type Job = 'QUEUED' | 'RUNNING' | 'READY' | 'FAILED'
-export type ReviewStatus = Job | 'NO_UPLOADS' | 'WAITING_FOR_CHECKLIST'
+export type ReviewStatus = Job | 'NO_UPLOADS' | 'WAITING_FOR_CHECKLIST' | 'NOT_REQUESTED'
 export interface Candidate {
   noticeNumber: string
   officialRevision?: string
@@ -112,11 +112,17 @@ export interface DocumentDto {
 }
 export interface ReviewItem {
   checklistItemId: string
-  status: 'SATISFIED' | 'NEEDS_UPDATE' | 'MISSING' | 'CHECK'
+  status: 'SATISFIED' | 'NEEDS_UPDATE' | 'MISSING' | 'NEEDS_CONFIRMATION' | 'CHECK'
   reason: string
-  nextAction: string
+  nextAction: string | null
   noticeEvidence: NoticeProof[]
   documentEvidence: FileProof[]
+}
+export interface StartReviewResponse {
+  reviewId: string
+  noticeVersionId: string
+  checklistId: string
+  status: Job
 }
 export interface ReviewRun {
   reviewId: string

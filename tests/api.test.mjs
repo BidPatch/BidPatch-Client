@@ -451,3 +451,121 @@ test('공고번호 단독 등록과 인증 갱신 이후 같은 본문과 키로
   assert.deepEqual(calls[1], calls[0])
   assert.deepEqual(calls[2], ['/api/v1/tracked-notice-imports/42', 'GET', null, undefined])
 })
+
+test('서류 검토 실행 API와 NOT_REQUESTED·NEEDS_CONFIRMATION·null nextAction 응답을 처리한다', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.method || 'GET'])
+    return Response.json(
+      { reviewId: 'rev-9', noticeVersionId: 'nv2', checklistId: 'cl-1', status: 'QUEUED' },
+      { status: 202 },
+    )
+  })
+  const client = createClient('/api/v1', 'tok')
+  const started = await client.startReview('tr')
+  assert.deepEqual(calls, [['/api/v1/tracked-notices/tr/review-results', 'POST']])
+  assert.equal(started.reviewId, 'rev-9')
+  assert.equal(started.status, 'QUEUED')
+
+  assert.equal(inProgress({ phase: 'NOT_REQUESTED' }), false)
+
+  const check = {
+    status: 'READY',
+    noticeVersionId: 'nv2',
+    checklist: {
+      id: 'cl-1',
+      noticeVersionId: 'nv2',
+      items: [
+        { id: 'i1', title: '사업자등록증', evidence: [] },
+        { id: 'i2', title: '공동수급협정서', evidence: [] },
+      ],
+    },
+  }
+  const merged = mergeItems(
+    check,
+    {
+      noticeVersionId: 'nv2',
+      status: 'READY',
+      history: [],
+      nextCursor: null,
+      failure: null,
+      result: {
+        id: 'rev-9',
+        noticeVersionId: 'nv2',
+        checklistId: 'cl-1',
+        documentIds: ['doc-1'],
+        completedAt: '2026-12-17T06:00:00Z',
+        items: [
+          {
+            checklistItemId: 'i1',
+            status: 'SATISFIED',
+            reason: '확인됨',
+            nextAction: null,
+            noticeEvidence: [],
+            documentEvidence: [{ documentId: 'doc-1', location: '1쪽', excerpt: '사업자등록증' }],
+          },
+          {
+            checklistItemId: 'i2',
+            status: 'NEEDS_CONFIRMATION',
+            reason: '단독 참여 여부 확인 필요',
+            nextAction: null,
+            noticeEvidence: [],
+            documentEvidence: [],
+          },
+        ],
+      },
+    },
+    [{ id: 'doc-1', name: '증빙.pdf', uploadedAt: '2026-12-17T05:00:00Z', size: 100 }],
+    (p) => p,
+  )
+  assert.equal(merged[0].status, 'MET')
+  assert.equal(merged[0].nextAction, '별도 보완 조치가 필요하지 않습니다.')
+  assert.equal(merged[1].status, 'CHECK')
+  assert.equal(merged[1].nextAction, '제출 요건 확인')
+
+  const notRequestedRow = await loadNotice(
+    {
+      detail: async () => ({
+        trackedNoticeId: 'tr',
+        noticeNumber: 'R1',
+        status: 'ACTIVE',
+        latestVersion: collectedVersion,
+        collectionStatus: 'READY',
+      }),
+      versions: async () => [collectedVersion],
+      checklist: async () => check,
+      documents: async () => [
+        {
+          id: 'doc-1',
+          fileName: '증빙.pdf',
+          mediaType: 'application/pdf',
+          sizeBytes: 100,
+          uploadedAt: '2026-12-17T05:00:00Z',
+          replacesDocumentId: null,
+          isCurrent: true,
+        },
+      ],
+      review: async () => ({
+        noticeVersionId: 'nv2',
+        status: 'NOT_REQUESTED',
+        result: null,
+        history: [],
+        nextCursor: null,
+        failure: null,
+      }),
+      changes: async () => [],
+      submissions: async () => ({
+        noticeVersionId: 'nv2',
+        officialRevision: '003',
+        checklistStatus: 'READY',
+        items: [],
+      }),
+    },
+    'tr',
+    new Set(),
+  )
+  assert.equal(notRequestedRow.phase, 'NOT_REQUESTED')
+  assert.equal(inProgress(notRequestedRow), false)
+  assert.equal(notRequestedRow.documents[0].current, true)
+  assert.equal(notRequestedRow.items[0].unreviewed, true)
+})
