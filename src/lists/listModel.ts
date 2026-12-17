@@ -1,6 +1,6 @@
 import type { Change, Doc, Item, Notice } from '../model'
-import { currentDocs } from '../workflow'
-import { daysLeft } from '../data'
+import { currentDocs } from '../workflow.ts'
+import { daysLeft } from '../data.ts'
 
 export type ListPage = 'notices' | 'changes' | 'tasks' | 'documents'
 export type Tone = 'purple' | 'orange' | 'blue' | 'green' | 'muted' | 'red'

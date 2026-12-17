@@ -418,6 +418,9 @@ function Workspace({
     live,
     registration: server.registration,
   }
+  const missingResources = route.page === 'detail'
+    ? selected?.unavailable ?? []
+    : [...new Set(notices.flatMap((n) => n.unavailable ?? []))]
   return (
     <div className={'bp-app' + (menu ? ' bp-open' : '') + (compact ? ' bp-compact' : '')}>
       {menu && <button className="bp-backdrop" aria-label="메뉴 닫기" onClick={() => setMenu(false)} />}
@@ -565,6 +568,12 @@ function Workspace({
           <div className="bp-message" role="alert">
             {server.error}
             <button onClick={server.retry}>다시 불러오기</button>
+          </div>
+        )}
+        {live && !server.error && route.page !== 'home' && missingResources.length > 0 && (
+          <div className="bp-message" role="status">
+            {missingResources.join('·')} 정보를 불러오지 못해 일부 항목이 표시되지 않습니다.
+            <button disabled={server.busy} onClick={server.retry}>다시 불러오기</button>
           </div>
         )}
         {live && server.pending ? (
