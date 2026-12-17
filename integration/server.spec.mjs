@@ -64,6 +64,8 @@ async function mock(page) {
     removed: false,
     loggedOut: false,
     poll: 0,
+    reviewStarts: 0,
+    reviewStarted: false,
     account: user,
     registrations: [],
     lookups: [],
@@ -214,6 +216,8 @@ async function mock(page) {
     if (p === '/tracked-notices/tr/documents') return list(state.docs)
     if (p === '/tracked-notices/tr/documents/doc' && req.method() === 'DELETE') {
       state.docs = []
+      state.reviewStarted = false
+      state.poll = 0
       return done()
     }
     if (
@@ -222,6 +226,12 @@ async function mock(page) {
     ) {
       return route.fulfill({ status: 200, contentType: 'application/pdf', body: 'fixture file' })
     }
+    if (p === '/tracked-notices/tr/review-results' && req.method() === 'POST') {
+      expect(state.docs.length).toBeGreaterThan(0)
+      state.reviewStarts++
+      state.reviewStarted = true
+      return json({ reviewId: 'rev', noticeVersionId: 'nv2', checklistId: 'cl', status: 'QUEUED' }, 202)
+    }
     if (p === '/tracked-notices/tr/review-results') {
       const history = [{ reviewId: 'rev', status: 'READY', createdAt: at }]
       const specific = url.searchParams.get('reviewId') === 'rev'
@@ -229,9 +239,11 @@ async function mock(page) {
         ? 'READY'
         : !state.docs.length
           ? 'NO_UPLOADS'
-          : state.poll++ === 0
-            ? 'RUNNING'
-            : 'READY'
+          : !state.reviewStarted
+            ? 'NOT_REQUESTED'
+            : state.poll++ === 0
+              ? 'RUNNING'
+              : 'READY'
       return json({
         noticeVersionId: id,
         status,
@@ -349,11 +361,14 @@ test('인증, 업로드 재시도, 검토 갱신과 이력, 차수별 제출 표
   await page
     .locator('input[type=file]')
     .setInputFiles({ name: 'proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fixture') })
-  await btn(page, '추가하고 재검토').click()
+  await btn(page, '서류 추가').click()
   await btn(page, '같은 요청 다시 시도').click()
-  await expect(page.getByText('서류를 검토하고 있어요')).toBeVisible()
+  await expect(page.getByText('서류 검토를 시작할 수 있어요')).toBeVisible()
   expect(state.posted).toHaveLength(2)
   expect(state.posted[0]).toBe(state.posted[1])
+  await btn(page, '서류 검토 실행').click()
+  await expect(page.getByText('서류를 검토하고 있어요')).toBeVisible()
+  expect(state.reviewStarts).toBe(1)
   const upload = page.waitForEvent('download')
   await btn(page, 'proof.pdf 다운로드').click()
   expect((await upload).suggestedFilename()).toBe('proof.pdf')

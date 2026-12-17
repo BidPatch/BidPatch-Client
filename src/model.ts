@@ -22,6 +22,7 @@ export type Phase =
   | 'FAILED'
   | 'NO_UPLOADS'
   | 'WAITING_FOR_CHECKLIST'
+  | 'NOT_REQUESTED'
   | 'QUEUED'
   | 'RUNNING'
 export interface Evidence {
@@ -121,5 +122,6 @@ export interface DetailProps extends ViewProps {
   selectVersion?: (id: string, reviewId?: string) => void
   upload: (file: File, replacesDocumentId?: string) => void
   remove: (documentId: string) => void
+  startReview?: () => void
   mark: (unitCode: string, submitted: boolean) => void
 }

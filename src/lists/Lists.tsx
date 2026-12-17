@@ -573,11 +573,13 @@ function NoticeRows({ rows, go, now, highlightId }: { highlightId?: string; rows
                         ? '검토할 요건 없음'
                         : notice.phase === 'NO_UPLOADS'
                           ? '서류 추가 필요'
-                          : notice.phase === 'FAILED'
-                            ? notice.collectionStatus === 'FAILED'
-                              ? '원본 수집 확인 필요'
-                              : '분석 결과 확인 필요'
-                            : '결과 준비 중'}
+                          : notice.phase === 'NOT_REQUESTED'
+                            ? '검토 실행 필요'
+                            : notice.phase === 'FAILED'
+                              ? notice.collectionStatus === 'FAILED'
+                                ? '원본 수집 확인 필요'
+                                : '분석 결과 확인 필요'
+                              : '결과 준비 중'}
                     </span>
                   )}
                 </td>

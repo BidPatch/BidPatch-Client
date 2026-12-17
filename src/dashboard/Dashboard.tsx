@@ -17,6 +17,7 @@ const phases = {
   FAILED: '분석 실패',
   NO_UPLOADS: '검토 서류 없음',
   WAITING_FOR_CHECKLIST: '체크리스트 준비 중',
+  NOT_REQUESTED: '검토 실행 전',
   QUEUED: '검토 대기 중',
   RUNNING: '검토 중',
 }

@@ -106,6 +106,29 @@ test('detail tabs render on valid, unavailable and pending notice data', async (
       if (notice === current && tab === 'documents') assert.match(html, /실적증명서.pdf/)
     }
   }
+  const notRequested = {
+    ...current,
+    phase: 'NOT_REQUESTED',
+    checklistStatus: 'READY',
+    items: current.items.map((item) => ({ ...item, unreviewed: true })),
+  }
+  const detailHtml = render(details, {
+    live: true,
+    route: { page: 'detail', id: notRequested.id, tab: 'checklist' },
+    notice: notRequested,
+    upload: () => {},
+    mark: () => {},
+    remove: () => {},
+    startReview: () => {},
+  })
+  assert.match(detailHtml, /서류 검토를 시작할 수 있어요/)
+  assert.match(detailHtml, /서류 검토 실행/)
+  const home = await load('dashboard/Dashboard')
+  assert.match(render(home, { route: { page: 'home' }, notices: [notRequested] }), /검토 실행 전/)
+  const lists = await load('lists/Lists')
+  const listHtml = render(lists, { route: { page: 'notices' }, notices: [notRequested] })
+  assert.match(listHtml, /서류 검토 실행 전/)
+  assert.match(listHtml, /검토 실행 필요/)
 })
 
 test('빈 목록과 기존 목록의 등록 영역, 예전 링크 및 직접 등록 결과', async () => {

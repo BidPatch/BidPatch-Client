@@ -98,6 +98,7 @@ const stateLabels: Record<string, string> = {
   FAILED: '실패',
   NO_UPLOADS: '서류 없음',
   WAITING_FOR_CHECKLIST: '체크리스트 대기 중',
+  NOT_REQUESTED: '검토 실행 전',
   REVIEWING: '재검토 중',
   COLLECTING: '수집 중',
 }
@@ -323,6 +324,8 @@ function Checklist({
                 <Check size={13} />
                 {unreviewed ? '일부 미검토' : '검토 완료'}
               </>
+            ) : notice.phase === 'NOT_REQUESTED' ? (
+              '검토 실행 전'
             ) : (
               '검토 결과 없음'
             )}
@@ -561,7 +564,11 @@ function Checklist({
               </div>
             </>
           ) : (
-            <p className={styles.smallNote}>서류 검토가 완료되면 요건별 충족 현황이 표시됩니다.</p>
+            <p className={styles.smallNote}>
+              {notice.phase === 'NOT_REQUESTED'
+                ? '업로드한 서류로 검토를 실행하면 요건별 충족 현황이 표시됩니다.'
+                : '서류 검토가 완료되면 요건별 충족 현황이 표시됩니다.'}
+            </p>
           )}
           <button
             className={styles.fullButton}
@@ -1071,7 +1078,9 @@ function Documents({
                 <p>
                   {target
                     ? '보완한 파일을 올리면 선택한 기존 서류를 교체합니다.'
-                    : '증빙을 추가하면 현재 공고의 요건으로 다시 검토해요.'}
+                    : live
+                      ? '필요한 증빙을 모두 올린 뒤 서류 검토를 실행하세요.'
+                      : '증빙을 추가하면 현재 공고의 요건으로 다시 검토해요.'}
                 </p>
               </div>
               <span className={styles.purpleIcon}>
@@ -1200,7 +1209,13 @@ function Documents({
                       setReplacesId(undefined)
                     }}
                   >
-                    {target ? '교체하고 재검토' : '추가하고 재검토'}
+                    {live
+                      ? target
+                        ? '서류 교체'
+                        : '서류 추가'
+                      : target
+                        ? '교체하고 재검토'
+                        : '추가하고 재검토'}
                     <ArrowRight size={14} />
                   </button>
                 </div>
@@ -1359,8 +1374,12 @@ function Documents({
             <li>
               <span>3</span>
               <div>
-                <strong>재검토 결과 확인</strong>
-                <p>결과가 갱신되면 보완된 요건을 확인해요.</p>
+                <strong>{live ? '서류 검토 실행 및 결과 확인' : '재검토 결과 확인'}</strong>
+                <p>
+                  {live
+                    ? '모든 서류를 올린 뒤 서류 검토를 실행해 결과를 확인해요.'
+                    : '결과가 갱신되면 보완된 요건을 확인해요.'}
+                </p>
               </div>
             </li>
           </ol>
@@ -1694,14 +1713,28 @@ function DetailContent(props: DetailProps) {
         change.itemId &&
         notice.items.some((item) => item.id === change.itemId && item.status !== 'MET'),
     ) ?? notice.changes[0]
+  const canStartReview =
+    Boolean(props.startReview) &&
+    !notice.historical &&
+    notice.checklistStatus === 'READY' &&
+    documentCount > 0 &&
+    (notice.phase === 'NOT_REQUESTED' || notice.phase === 'FAILED')
   const phaseContent =
     notice.phase === 'NO_UPLOADS'
       ? {
           title: '검토할 서류가 없어요',
-          text: '검토 서류 탭에서 증빙 파일을 추가하면 서류 검토가 시작됩니다.',
+          text: props.live
+            ? '검토 서류 탭에서 필요한 증빙을 모두 올린 뒤 서류 검토를 실행하세요.'
+            : '검토 서류 탭에서 증빙 파일을 추가하면 서류 검토가 시작됩니다.',
           icon: FilePlus2,
         }
-      : notice.phase === 'WAITING_FOR_CHECKLIST'
+      : notice.phase === 'NOT_REQUESTED'
+        ? {
+            title: '서류 검토를 시작할 수 있어요',
+            text: `현재 검토 서류 ${documentCount}건을 공고 요건과 대조해 검토할 수 있어요.`,
+            icon: FileCheck2,
+          }
+        : notice.phase === 'WAITING_FOR_CHECKLIST'
         ? {
             title: '체크리스트를 기다리고 있어요',
             text: '공고 요건이 준비되면 서류를 검토합니다.',
@@ -1835,6 +1868,17 @@ function DetailContent(props: DetailProps) {
               </button>
             )}
           </div>
+          {canStartReview && props.startReview && (
+            <button
+              type="button"
+              className={styles.primaryButton}
+              disabled={props.busy}
+              onClick={props.startReview}
+            >
+              <FileCheck2 size={15} aria-hidden="true" />
+              {notice.phase === 'FAILED' ? '서류 검토 다시 실행' : '서류 검토 실행'}
+            </button>
+          )}
         </div>
       )}
       {notice.failure && (

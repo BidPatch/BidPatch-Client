@@ -338,7 +338,7 @@ function Workspace({
       return void server.mutate(selected.id, async () => {
         await server.client.upload(selected.id, file, replacesDocumentId, key)
         if (replacesDocumentId) server.excluded(selected.id).add(replacesDocumentId)
-        setToast('서류가 등록되었습니다.')
+        setToast('서류가 등록되었습니다. 모든 서류를 올린 뒤 서류 검토를 실행해 주세요.')
       })
     }
     const next = {
@@ -359,6 +359,17 @@ function Workspace({
         setToast('서류를 삭제했습니다.')
       })
     review(selected, deleteDocument(selected.documents, id))
+  }
+  function startReview() {
+    if (!live || !selected || selected.historical || selected.checklistStatus !== 'READY') return
+    return void server.mutate(selected.id, async () => {
+      const started = await server.client.startReview(selected.id)
+      setToast(
+        started.status === 'READY'
+          ? '이미 완료된 검토 결과가 있습니다.'
+          : '서류 검토를 시작했습니다.',
+      )
+    })
   }
   function mark(code: string, submitted: boolean) {
     if (
@@ -602,6 +613,7 @@ function Workspace({
               }
               upload={upload}
               remove={remove}
+              startReview={live ? startReview : undefined}
               mark={mark}
             />
           ) : (
