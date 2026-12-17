@@ -22,9 +22,59 @@ test('dashboard has actionable tasks and a separate first-use message', async ()
   const full = render(home, { route: { page: 'home' } })
   assert.match(full, /실적증명서 1건 추가/)
   assert.match(full, /D-1/)
+  assert.match(full, /월간 공고 일정/)
+  assert.match(full, /2026년 12월 12일 토요일, 일정 3건/)
+  assert.match(full, /미처리 업무 <b>4건/)
+  assert.doesNotMatch(full, /오늘 할 일|마감 임박|최근 정정|다가오는 마감/)
   const empty = render(home, { route: { page: 'home' }, notices: [] })
   assert.match(empty, /첫 공고/)
   assert.doesNotMatch(empty, /실적증명서 1건 추가/)
+})
+
+test('달력은 하루 최대 3개를 보여 주고 우측 패널은 모든 공고를 표시한다', async () => {
+  const home = await load('dashboard/Dashboard')
+  const notices = Array.from({ length: 5 }, (_, i) => ({
+    ...initialNotices[0], id: String(i), title: '공고 ' + i, deadline: demoNow,
+    changes: [], items: [], units: [],
+  }))
+  const html = render(home, { route: { page: 'home' }, notices })
+  const [month, agenda] = html.split('id="day-details"')
+  assert.equal(month.match(/data-kind="DEADLINE"/g).length, 3)
+  assert.match(month, /\+2건 /)
+  assert.equal(agenda.match(/data-kind="DEADLINE"/g).length, 5)
+  assert.match(agenda, /공고 4/)
+  assert.match(agenda, /제출 상태 미확인/)
+})
+
+test('선택한 달에 관계없이 미처리 집계를 유지하고 일부 조회 실패를 알린다', async () => {
+  const home = await load('dashboard/Dashboard')
+  const html = render(home, {
+    route: { page: 'home', calendarDay: '2027-01-12' },
+    notices: [{ ...initialNotices[0], unavailable: ['정정 내역'] }],
+  })
+  assert.match(html, /2027년 1월/)
+  assert.match(html, /미처리 업무 <b>1건/)
+  assert.match(html, /정정 내역 조회 불가/)
+  assert.match(html, /이 날짜에 확인된 일정이 없습니다/)
+})
+
+test('검토 결과 조회 실패를 업무 완료로 표시하지 않고 이전 수집본 마감일을 구분한다', async () => {
+  const home = await load('dashboard/Dashboard')
+  const row = { ...initialNotices[0], phase: 'FAILED', unavailable: ['검토 결과'] }
+  const route = { page: 'home', calendarDay: '2026-12-13' }
+  const html = render(home, { route, notices: [row] })
+  assert.match(html, /미처리 업무 <b>미확인/)
+  assert.doesNotMatch(html, /현재 미처리 업무가 없습니다/)
+  assert.match(html, /17:00/)
+  assert.match(render(home, { route, notices: [{ ...row, collectionStatus: 'RUNNING' }] }),
+    /이전 수집본 기준/)
+})
+
+test('시간대가 생략된 마감도 한국 시간으로 남은 날짜를 계산한다', async () => {
+  const home = await load('dashboard/Dashboard')
+  const task = { ...initialNotices[0].items[0], requirement: { dueAt: '2026-12-13T17:00:00' } }
+  const html = render(home, { route: { page: 'home' }, notices: [{ ...initialNotices[0], items: [task] }] })
+  assert.match(html, /D-1/)
 })
 
 test('all lists render with data and with empty results and honor the urgent filter', async () => {

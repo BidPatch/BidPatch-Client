@@ -96,6 +96,7 @@ export const initialNotices: Notice[] = [
   {
     ...base(),
     id: 'system',
+    reviewCompletedAt: at('12T09:30'),
     title: '통합 업무 시스템 개선 용역',
     agency: '한국정보화진흥센터',
     number: 'R26BK00000001',
@@ -138,6 +139,7 @@ export const initialNotices: Notice[] = [
   {
     ...base(),
     id: 'portal',
+    reviewCompletedAt: at('12T09:20'),
     title: '대표 홈페이지 개편 사업',
     agency: '서울문화재단',
     number: 'R26BK00000002',
@@ -164,7 +166,7 @@ export const initialNotices: Notice[] = [
       change(
         '입찰서 마감일 12월 12일 → 14일',
         '마감 변경',
-        at('12T08:48'),
+        at('11T08:48'),
         evidence('공고문.pdf', '1쪽 입찰 일정', '12월 12일 14시 마감'),
         evidence('공고문.pdf', '1쪽 입찰 일정', '12월 14일 14시 마감'),
       ),
@@ -173,6 +175,7 @@ export const initialNotices: Notice[] = [
   {
     ...base(),
     id: 'unesco',
+    reviewCompletedAt: at('10T11:00'),
     title: '무예 백과 데이터베이스 구축 용역',
     agency: '유네스코국제무예센터',
     number: 'R26BK01503660',
@@ -200,7 +203,7 @@ export const initialNotices: Notice[] = [
       change(
         '과업지시서에 웹 접근성 기준 추가',
         '첨부 변경',
-        at('12T08:35'),
+        at('10T08:35'),
         { ...accessibility, excerpt: '기존 과업지시서에 관련 조항 없음' },
         accessibility,
         'access',
@@ -211,6 +214,7 @@ export const initialNotices: Notice[] = [
   {
     ...base(),
     id: 'cloud',
+    reviewCompletedAt: at('11T16:45'),
     title: '클라우드 기반 자료관리 플랫폼 구축',
     agency: '한국문화정보원',
     number: 'R26BK00000004',

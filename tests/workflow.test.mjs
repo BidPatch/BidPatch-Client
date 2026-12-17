@@ -29,6 +29,13 @@ test('routes preserve target item, tab and filter across refresh', () => {
   assert.deepEqual(parseRoute('#/not-a-page'), { page: 'home' })
 })
 
+test('달력 날짜를 URL에 보존하고 유효하지 않은 날짜는 오늘로 되돌린다', () => {
+  const target = { page: 'home', calendarDay: '2028-02-29' }
+  assert.deepEqual(parseRoute(hrefFor(target)), target)
+  for (const invalid of ['2026-02-29', '2026-13-01', '2026-12-01T00:00:00Z', 'not-a-date'])
+    assert.deepEqual(parseRoute('#/home?calendarDay=' + invalid), { page: 'home' })
+})
+
 test('each correction with a requirement links to an existing item', () => {
   assert.equal(new Set(initialNotices.map((n) => n.id)).size, initialNotices.length)
   for (const n of initialNotices) {
