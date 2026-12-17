@@ -326,6 +326,24 @@ async function signIn(page) {
   await page.getByLabel('비밀번호').fill('test-abc')
   await btn(page, '로그인').click()
 }
+
+test('검토 조회 실패 중에도 마감을 표시하고 날짜 이동 시 서버를 다시 호출하지 않는다', async ({ page }) => {
+  const state = await mock(page)
+  state.unavailable = ['review-results']
+  await page.goto('./#/home?calendarDay=2030-12-17')
+  await signIn(page)
+  const details = page.locator('#day-details')
+  await expect(details).toContainText('실적 요건')
+  await expect(details).toContainText('17:00')
+  await expect(page.getByRole('region', { name: '미처리 업무' })).toContainText('검토 결과 조회 불가')
+  const reads = state.listReads
+  await page.getByRole('button', { name: /12월 20일 .*일정 1건/ }).click()
+  await expect(details).toContainText('18:00')
+  expect(state.listReads).toBe(reads)
+  state.unavailable = []
+  await btn(page, '새로고침').click()
+  await expect(page.getByText(/검토 결과 조회 불가/)).toHaveCount(0)
+})
 test('인증, 업로드 재시도, 검토 갱신과 이력, 차수별 제출 표시 및 삭제', async ({ page }) => {
   const state = await mock(page)
   await page.goto('./#/detail?id=tr')

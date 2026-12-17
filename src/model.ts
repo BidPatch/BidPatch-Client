@@ -1,9 +1,10 @@
 import type { NoticeRegistration } from './api/useNoticeRegistration'
-import type { Attachment, Job, Requirement, ReviewRun, Version } from './api/types.ts'
+import type { Attachment, Comparison, Job, Requirement, ReviewRun, Version } from './api/types.ts'
 export type Page = 'home' | 'notices' | 'changes' | 'tasks' | 'documents' | 'detail'
 export type Tab = 'checklist' | 'changes' | 'documents' | 'submission'
 export interface Route {
   page: Page
+  calendarDay?: string
   id?: string
   tab?: Tab
   itemId?: string
@@ -48,6 +49,7 @@ export interface Item {
 }
 export interface Change {
   id: string
+  changeId?: string
   category: '요건 변경' | '마감 변경' | '첨부 변경' | '일반 변경'
   summary: string
   beforeList?: Evidence[]
@@ -89,6 +91,11 @@ export interface Notice {
   versionId?: string
   versions?: Version[]
   reviewDocumentIds?: string[]
+  reviewResultId?: string
+  reviewCompletedAt?: string
+  comparisons?: Pick<Comparison, 'changeId' | 'fromVersionId' | 'toVersionId' | 'detectedAt' | 'comparisonStatus'>[]
+  unavailable?: string[]
+  refreshFailed?: boolean
   history?: ReviewRun[]
   reviewId?: string
   historical?: boolean

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Notice, Route } from '../model'
 import type { Session } from './types'
 import { ApiError, baseUrl, createClient, type Client } from './client'
-import { inProgress, loadNotice, summary } from './notices'
+import { inProgress, loadCurrentNotice, loadNotice, summary } from './notices'
 
 const message = (error: unknown) =>
   error instanceof ApiError ? error.message : '서버 응답을 확인하지 못했습니다.'
@@ -125,7 +125,7 @@ export function useServer(
             const index = next++
             const row = rows[index]
             try {
-              rows[index] = await loadNotice(client, row.id, excluded(row.id))
+              rows[index] = await loadCurrentNotice(client, row.id, excluded(row.id))
             } catch (err) {
               failed = true
               rows[index] = { ...row, phase: 'FAILED', failure: message(err) }
@@ -164,10 +164,11 @@ export function useServer(
         if (cancelled) return
         if (!inProgress(n)) continue
         try {
-          next[index] = await loadNotice(client, n.id, excluded(n.id))
+          next[index] = await loadCurrentNotice(client, n.id, excluded(n.id))
         } catch (err) {
           next[index] = {
             ...n,
+            refreshFailed: true,
             phase: 'FAILED',
             failure: message(err),
             comparisonStatus: 'FAILED',
@@ -220,14 +221,14 @@ export function useServer(
         setNotices((rows) => rows?.filter((n) => n.id !== target))
       } else {
         try {
-          const fresh = await loadNotice(client, target, excluded(target))
+          const fresh = await loadCurrentNotice(client, target, excluded(target))
           setNotices((rows) => rows?.map((n) => (n.id === target ? fresh : n)))
         } catch (err) {
           setError('변경 내용을 저장했지만 최신 데이터를 가져오지 못했습니다. ' + message(err))
           setNotices((rows) =>
             rows?.map((n) =>
               n.id === target
-                ? { ...n, phase: 'FAILED', items: [], units: [], documents: [], failure: message(err) }
+                ? { ...n, refreshFailed: true, phase: 'FAILED', items: [], units: [], documents: [], failure: message(err) }
                 : n,
             ),
           )
