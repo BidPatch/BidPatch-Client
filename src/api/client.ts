@@ -188,7 +188,7 @@ export function createClient(
       request<EmailVerificationSent>('/auth/email-verifications', json({ email })),
     verifyEmailCode: (email: string, code: string) =>
       request<EmailVerificationToken>('/auth/email-verifications/verify', json({ email, code })),
-    signup: (name: string, email: string, password: string, verificationToken?: string) =>
+    signup: (name: string, email: string, password: string, verificationToken: string) =>
       request<{ user: User }>('/auth/signup', json({ name, email, password, verificationToken })),
     login: async (email: string, password: string): Promise<Session> => {
       const tokens = checkAccessToken(

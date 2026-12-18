@@ -1,9 +1,18 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { CircleUserRound, X } from 'lucide-react'
 import { api } from '../api/client'
 import type { Session } from '../api/types'
 import { createAccounts, sample } from './accounts'
+import {
+  afterVerificationError,
+  formatCountdown,
+  isVerificationCode,
+  keepVerification,
+  normalizeEmail,
+  verificationErrorText,
+  type Verification,
+} from './emailVerification'
 import styles from './AccountMenu.module.css'
 
 const exampleAccount = import.meta.env.VITE_EXAMPLE_API === 'true'
@@ -20,21 +29,96 @@ export function LoginGate({ onLogin, message }: LoginGateProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState(message)
+  const [verification, setVerification] = useState<Verification>({ phase: 'idle' })
+  const [verifying, setVerifying] = useState(false)
+  const [verifyNotice, setVerifyNotice] = useState('')
+  const [now, setNow] = useState(() => Date.now())
   const name = useRef<HTMLInputElement>(null)
   const email = useRef<HTMLInputElement>(null)
   const password = useRef<HTMLInputElement>(null)
+  const code = useRef<HTMLInputElement>(null)
   const title = signup ? '회원가입' : '로그인'
+  const locked = busy || verifying
+  const sentPhase = verification.phase === 'sent'
 
   useEffect(() => {
     document.title = title + ' · BidPatch'
   }, [title])
 
+  useEffect(() => {
+    if (!sentPhase) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [sentPhase])
+
   function changeMode(nextSignup: boolean, success = '') {
     setSignup(nextSignup)
     setError('')
     setNotice(success)
+    setVerification({ phase: 'idle' })
+    setVerifyNotice('')
     if (password.current) password.current.value = ''
     if (!nextSignup) (success ? password : email).current?.focus()
+  }
+
+  async function sendCode() {
+    const address = email.current?.value.trim() ?? ''
+    if (locked) return
+    if (!address || !email.current?.checkValidity()) {
+      setError('인증코드를 받을 이메일을 확인해 주세요.')
+      email.current?.focus()
+      return
+    }
+    setError('')
+    setVerifyNotice('')
+    setVerifying(true)
+    try {
+      const sent = await api.requestEmailVerification(address)
+      setNow(Date.now())
+      setVerification({
+        phase: 'sent',
+        email: normalizeEmail(sent.email),
+        expiresAt: Date.parse(sent.expiresAt),
+        resendAt: Date.parse(sent.resendAvailableAt),
+      })
+      setVerifyNotice('인증코드를 보냈어요. 메일함을 확인해 주세요.')
+      if (code.current) code.current.value = ''
+      requestAnimationFrame(() => code.current?.focus())
+    } catch (reason) {
+      setError(verificationErrorText(reason))
+    } finally {
+      setVerifying(false)
+    }
+  }
+
+  async function confirmCode() {
+    if (locked || verification.phase !== 'sent') return
+    const value = code.current?.value.trim() ?? ''
+    if (!isVerificationCode(value)) {
+      setError('메일로 받은 6자리 숫자를 입력해 주세요.')
+      code.current?.focus()
+      return
+    }
+    setError('')
+    setVerifyNotice('')
+    setVerifying(true)
+    try {
+      const verified = await api.verifyEmailCode(verification.email, value)
+      setVerification({ phase: 'verified', email: normalizeEmail(verified.email), token: verified.verificationToken })
+      requestAnimationFrame(() => password.current?.focus())
+    } catch (reason) {
+      setVerification((current) => afterVerificationError(current, reason))
+      setError(verificationErrorText(reason))
+      code.current?.select()
+    } finally {
+      setVerifying(false)
+    }
+  }
+
+  function codeKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    void confirmCode()
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -56,23 +140,32 @@ export function LoginGate({ onLogin, message }: LoginGateProps) {
           name.current?.focus()
           return
         }
+        if (verification.phase !== 'verified' || verification.email !== normalizeEmail(address)) {
+          setError('이메일 인증을 완료해 주세요.')
+          ;(verification.phase === 'sent' ? code : email).current?.focus()
+          return
+        }
         const length = [...secret].length
         if (length < 8 || length > 128) {
           setError('비밀번호를 8자 이상 128자 이하로 입력해 주세요.')
           password.current.focus()
           return
         }
-        await api.signup(displayName, address, secret)
+        await api.signup(displayName, address, secret, verification.token)
         changeMode(false, '가입했어요. 방금 만든 비밀번호로 로그인해 주세요.')
       } else {
         onLogin(await api.login(address, secret))
       }
     } catch (reason) {
+      if (signup) setVerification((current) => afterVerificationError(current, reason))
       setError(reason instanceof Error ? reason.message : '잠시 후 다시 시도해 주세요.')
     } finally {
       setBusy(false)
     }
   }
+
+  const resendWait = verification.phase === 'sent' ? verification.resendAt - now : 0
+  const codeExpired = verification.phase === 'sent' && verification.expiresAt <= now
 
   return (
     <main className={styles.gate}>
@@ -110,18 +203,95 @@ export function LoginGate({ onLogin, message }: LoginGateProps) {
               <input ref={name} name="name" autoComplete="name" required readOnly={busy} autoFocus />
             </label>
           )}
-          <label>
-            이메일
-            <input
-              ref={email}
-              type="email"
-              name="email"
-              autoComplete="username"
-              spellCheck={false}
-              required
-              readOnly={busy}
-            />
-          </label>
+          {signup ? (
+            <>
+              <label htmlFor="signup-email">이메일</label>
+              <div className={styles.row}>
+                <input
+                  id="signup-email"
+                  ref={email}
+                  type="email"
+                  name="email"
+                  autoComplete="username"
+                  spellCheck={false}
+                  required
+                  readOnly={locked}
+                  onChange={(event) => {
+                    const next = keepVerification(verification, event.currentTarget.value)
+                    if (next !== verification) {
+                      setVerification(next)
+                      setVerifyNotice('')
+                    }
+                  }}
+                />
+                {verification.phase !== 'verified' && (
+                  <button
+                    className={styles.inlineAction}
+                    type="button"
+                    disabled={locked || resendWait > 0}
+                    onClick={() => void sendCode()}
+                  >
+                    {verification.phase === 'idle'
+                      ? '인증코드 받기'
+                      : resendWait > 0
+                        ? `재발송 ${Math.ceil(resendWait / 1000)}초`
+                        : '재발송'}
+                  </button>
+                )}
+              </div>
+              {verification.phase === 'sent' && (
+                <>
+                  <label htmlFor="signup-code">인증코드</label>
+                  <div className={styles.row}>
+                    <input
+                      id="signup-code"
+                      ref={code}
+                      name="code"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      pattern="[0-9]{6}"
+                      maxLength={6}
+                      placeholder="6자리 숫자"
+                      aria-describedby="signup-code-guide"
+                      readOnly={locked}
+                      onKeyDown={codeKeyDown}
+                    />
+                    <button
+                      className={styles.inlineAction}
+                      type="button"
+                      disabled={locked || codeExpired}
+                      onClick={() => void confirmCode()}
+                    >
+                      확인
+                    </button>
+                  </div>
+                  <small id="signup-code-guide" aria-live="polite">
+                    {codeExpired
+                      ? '인증코드가 만료되었습니다. 인증코드를 다시 받아 주세요.'
+                      : `${verifyNotice ? verifyNotice + ' ' : ''}남은 시간 ${formatCountdown(verification.expiresAt - now)}`}
+                  </small>
+                </>
+              )}
+              {verification.phase === 'verified' && (
+                <small className={styles.verified} aria-live="polite">
+                  이메일 인증 완료
+                </small>
+              )}
+            </>
+          ) : (
+            <label>
+              이메일
+              <input
+                ref={email}
+                type="email"
+                name="email"
+                autoComplete="username"
+                spellCheck={false}
+                required
+                readOnly={busy}
+              />
+            </label>
+          )}
           <label>
             비밀번호
             <input
@@ -140,14 +310,14 @@ export function LoginGate({ onLogin, message }: LoginGateProps) {
               {error}
             </p>
           )}
-          <button className={styles.primary} type="submit" disabled={busy}>
+          <button className={styles.primary} type="submit" disabled={locked}>
             {busy ? '확인 중…' : title}
           </button>
           {!exampleAccount && (
             <button
               className={styles.switchMode}
               type="button"
-              disabled={busy}
+              disabled={locked}
               onClick={() => changeMode(!signup)}
             >
               {signup ? '로그인으로 돌아가기' : '회원가입'}
