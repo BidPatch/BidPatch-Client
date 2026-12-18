@@ -130,3 +130,37 @@
 .modal button:disabled {
   opacity: .65;
 }
+.row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+  margin-top: 6px;
+}
+.modal .row input {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+.inlineAction {
+  flex: none;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--lavender);
+  color: #533bb7;
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.inlineAction:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.modal small {
+  display: block;
+  margin-top: 6px;
+  color: #595c6c;
+  font-size: 13px;
+}
+.modal small.verified {
+  color: #1f7a4d;
+  font-weight: 650;
+}

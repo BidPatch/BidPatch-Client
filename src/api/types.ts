@@ -2,6 +2,17 @@ export interface User {
   id: string
   name: string
   email: string
+  emailVerifiedAt?: string | null
+}
+export interface EmailVerificationSent {
+  email: string
+  expiresAt: string
+  resendAvailableAt: string
+}
+export interface EmailVerificationToken {
+  email: string
+  verificationToken: string
+  expiresAt: string
 }
 export interface AccessTokenResponse {
   accessToken: string

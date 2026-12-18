@@ -55,6 +55,8 @@ async function mock(page) {
     expired: false,
     signedIn: false,
     signupRequests: 0,
+    codeRequests: 0,
+    codeAttempts: 0,
     rejectRefresh: false,
     refreshes: 0,
     posted: [],
@@ -87,10 +89,38 @@ async function mock(page) {
     const list = (items) => json({ items, nextCursor: null })
     const id = url.searchParams.get('noticeVersionId') || 'nv2'
     const past = id === 'nv1'
+    if (p === '/auth/email-verifications') {
+      state.codeRequests++
+      expect(req.postDataJSON()).toEqual({ email: user.email })
+      if (state.codeRequests === 1) return json({ code: 'MAIL_DELIVERY_FAILED' }, 503)
+      const now = Date.now()
+      return json(
+        {
+          email: user.email,
+          expiresAt: new Date(now + 600000).toISOString(),
+          resendAvailableAt: new Date(now + 60000).toISOString(),
+        },
+        202,
+      )
+    }
+    if (p === '/auth/email-verifications/verify') {
+      const body = req.postDataJSON()
+      expect(body.email).toBe(user.email)
+      if (body.code !== '012345') {
+        state.codeAttempts++
+        return json({ code: 'EMAIL_VERIFICATION_CODE_MISMATCH', remainingAttempts: 5 - state.codeAttempts }, 400)
+      }
+      return json({ email: user.email, verificationToken: 'verified-token', expiresAt: new Date(Date.now() + 1800000).toISOString() })
+    }
     if (p === '/auth/signup') {
       state.signupRequests++
-      expect(req.postDataJSON()).toEqual({ name: user.name, email: user.email, password: 'test-abc' })
-      return json({ user }, 201)
+      expect(req.postDataJSON()).toEqual({
+        name: user.name,
+        email: user.email,
+        password: 'test-abc',
+        verificationToken: 'verified-token',
+      })
+      return json({ user: { ...user, emailVerifiedAt: at } }, 201)
     }
     if (p === '/auth/login') {
       expect(req.postDataJSON()).toEqual({ email: user.email, password: 'test-abc' })
@@ -435,6 +465,23 @@ test('인증, 업로드 재시도, 검토 갱신과 이력, 차수별 제출 표
   await page.getByLabel('이름').fill(user.name)
   await page.getByLabel('이메일').fill(user.email)
   await expect(page.getByText('비밀번호는 8자 이상 128자 이하로 입력해 주세요.')).toBeVisible()
+  await page.getByLabel('비밀번호').fill('test-abc')
+  await btn(page, '회원가입').click()
+  await expect(page.getByRole('alert')).toHaveText('이메일 인증을 완료해 주세요.')
+  await btn(page, '인증코드 받기').click()
+  await expect(page.getByRole('alert')).toHaveText('인증 메일을 보내지 못했습니다. 잠시 후 다시 시도해 주세요.')
+  await btn(page, '인증코드 받기').click()
+  await expect(page.getByText(/인증코드를 보냈어요.*남은 시간 (10:00|9:5\d)/)).toBeVisible()
+  await expect(page.getByRole('button', { name: /^재발송 \d+초$/ })).toBeDisabled()
+  await page.getByLabel('인증코드').fill('999999')
+  await page.getByLabel('인증코드').press('Enter')
+  await expect(page.getByRole('alert')).toHaveText('인증코드가 일치하지 않습니다. 남은 입력 횟수 4회')
+  await page.getByLabel('인증코드').fill('012345')
+  await btn(page, '확인').click()
+  await expect(page.getByText('이메일 인증 완료')).toBeVisible()
+  await expect(page.getByLabel('인증코드')).toHaveCount(0)
+  expect(state.codeRequests).toBe(2)
+  expect(state.signupRequests).toBe(0)
   await page.getByLabel('비밀번호').fill('test-ab')
   await btn(page, '회원가입').click()
   await expect(page.getByRole('alert')).toHaveText('비밀번호를 8자 이상 128자 이하로 입력해 주세요.')

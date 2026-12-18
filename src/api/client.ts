@@ -4,6 +4,8 @@ import type {
   Checklist,
   Comparison,
   DocumentDto,
+  EmailVerificationSent,
+  EmailVerificationToken,
   ImportResult,
   MarkAllReadResponse,
   NotificationDto,
@@ -36,12 +38,21 @@ const errors: Record<string, string> = {
   NO_UPLOADED_DOCUMENTS: '검토할 서류가 없습니다. 먼저 서류를 업로드해 주세요.',
   OFFICIAL_REVISION_REQUIRED: '공식 차수가 확인되지 않았습니다.',
   RESOURCE_NOT_FOUND: '항목이 삭제되었거나 접근할 수 없습니다.',
-  EMAIL_ALREADY_EXISTS: '이미 가입된 이메일입니다.',
+  EMAIL_ALREADY_EXISTS: '이미 가입된 이메일입니다. 로그인해 주세요.',
+  MAIL_DELIVERY_FAILED: '인증 메일을 보내지 못했습니다. 잠시 후 다시 시도해 주세요.',
+  EMAIL_VERIFICATION_CODE_MISMATCH: '인증코드가 일치하지 않습니다.',
+  EMAIL_VERIFICATION_EXPIRED: '인증코드가 만료되었습니다. 인증코드를 다시 받아 주세요.',
+  EMAIL_VERIFICATION_ATTEMPTS_EXCEEDED: '인증코드 입력 횟수를 초과했습니다. 인증코드를 다시 받아 주세요.',
+  EMAIL_VERIFICATION_REQUIRED: '이메일 인증을 완료해 주세요.',
   IDEMPOTENCY_KEY_CONFLICT: '요청이 중복되었습니다. 처리 결과를 확인해 주세요.',
 }
 export class ApiError extends Error {
   status: number
   code: string
+  /** `Retry-After` 응답 헤더(초). 요청 제한(429)일 때 다시 시도할 수 있는 시간이다. */
+  retryAfter?: number
+  /** 인증코드 불일치(`EMAIL_VERIFICATION_CODE_MISMATCH`) 시 남은 입력 횟수. */
+  remainingAttempts?: number
   constructor(status: number, code = '', login = false) {
     const messages: Record<number, string> = {
       0: '서버에 연결하지 못했습니다. 네트워크를 확인해 주세요.',
@@ -155,7 +166,11 @@ export function createClient(
         }
         expire?.()
       }
-      throw new ApiError(response.status, code, route === '/auth/login')
+      const error = new ApiError(response.status, code, route === '/auth/login')
+      const retryAfter = Number(response.headers.get('Retry-After'))
+      if (Number.isFinite(retryAfter) && retryAfter > 0) error.retryAfter = retryAfter
+      if (Number.isInteger(body?.remainingAttempts)) error.remainingAttempts = body.remainingAttempts
+      throw error
     }
     if (response.status === 204) return undefined as T
     if (binary) {
@@ -169,8 +184,12 @@ export function createClient(
     }
   }
   return {
-    signup: (name: string, email: string, password: string) =>
-      request<{ user: User }>('/auth/signup', json({ name, email, password })),
+    requestEmailVerification: (email: string) =>
+      request<EmailVerificationSent>('/auth/email-verifications', json({ email })),
+    verifyEmailCode: (email: string, code: string) =>
+      request<EmailVerificationToken>('/auth/email-verifications/verify', json({ email, code })),
+    signup: (name: string, email: string, password: string, verificationToken: string) =>
+      request<{ user: User }>('/auth/signup', json({ name, email, password, verificationToken })),
     login: async (email: string, password: string): Promise<Session> => {
       const tokens = checkAccessToken(
         await request<AccessTokenResponse>('/auth/login', json({ email, password }), false, true),
