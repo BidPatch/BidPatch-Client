@@ -48,6 +48,14 @@ export function kstTime(iso: string) {
   return Number.isFinite(time) && iso.length > 10 ? timeFormat.format(time) : ''
 }
 
+// The official status can lag behind a deadline until the next server check.
+export function pastActiveDeadline(notice: Notice, now: string) {
+  const due = notice.deadline
+  if (!due || notice.status !== 'ACTIVE' || notice.historical) return false
+  if (due.length === 10) return Number.isFinite(timestamp(due)) && due < kstDay(now)
+  return timestamp(due) <= timestamp(now)
+}
+
 // Calendar day keys are civil dates. UTC arithmetic keeps the grid independent of local DST.
 export function monthDays(day: string) {
   const [year, month] = day.split('-').map(Number)
@@ -63,6 +71,20 @@ export function shiftMonth(day: string, offset: number) {
   const [year, month, date] = day.split('-').map(Number)
   const lastDate = new Date(Date.UTC(year, month + offset, 0)).getUTCDate()
   return key(Date.UTC(year, month - 1 + offset, Math.min(date, lastDate)))
+}
+
+export function revisionLabel(event: CalendarEvent & Revision) {
+  const { notice, fromVersionId, toVersionId } = event
+  const from = notice.versions?.find((v) => v.id === fromVersionId)
+  const to = notice.versions?.find((v) => v.id === toVersionId)
+  const before = fromVersionId ? from?.officialRevision : notice.previousRevision
+  const after = toVersionId ? to?.officialRevision : notice.revision
+  const versions = from && to && from.versionNumber !== to.versionNumber
+    ? `V${from.versionNumber} → V${to.versionNumber}`
+    : ''
+  if (!before || !after) return versions
+  if (before !== after) return `${before}차 → ${after}차`
+  return `${before}차 내 변경` + (versions ? ' · ' + versions : '')
 }
 
 function revisions(notice: Notice) {

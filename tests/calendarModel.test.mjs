@@ -5,6 +5,8 @@ import {
   kstDay,
   kstTime,
   monthDays,
+  pastActiveDeadline,
+  revisionLabel,
   shiftMonth,
 } from '../src/dashboard/calendarModel.ts'
 
@@ -26,6 +28,28 @@ const comparison = {
   comparisonStatus: 'READY',
 }
 const finding = { id: 'proof', title: '실적증명서', status: 'NEEDS_UPDATE' }
+
+test('서버의 진행 상태가 늦게 갱신되면 한국 시간 기준으로 마감 경과만 알린다', () => {
+  const active = { ...notice, deadline: '2026-12-17T17:00:00' }
+  assert.equal(pastActiveDeadline(active, '2026-12-17T07:59:59Z'), false)
+  assert.equal(pastActiveDeadline(active, '2026-12-17T08:00:00Z'), true)
+  assert.equal(pastActiveDeadline({ ...active, status: 'ENDED' }, '2026-12-18'), false)
+  assert.equal(pastActiveDeadline({ ...active, historical: true }, '2026-12-18'), false)
+  assert.equal(pastActiveDeadline({ ...active, deadline: day }, '2026-12-17T14:59:59Z'), false)
+  assert.equal(pastActiveDeadline({ ...active, deadline: day }, '2026-12-17T15:00:00Z'), true)
+  assert.equal(pastActiveDeadline({ ...active, deadline: '2026-02-30' }, '2026-12-18'), false)
+})
+
+test('정정 상세는 비교한 두 버전을 기준으로 같은 공식 차수 안의 변경을 구분한다', () => {
+  const first = { id: 'v1', versionNumber: 1, officialRevision: '001' }
+  const second = { id: 'v2', versionNumber: 2, officialRevision: '001' }
+  const third = { id: 'v3', versionNumber: 3, officialRevision: '002' }
+  const n = { ...notice, revision: '002', previousRevision: '001', versions: [third, second, first] }
+  assert.equal(revisionLabel({ ...comparison, notice: n }), '001차 내 변경 · V1 → V2')
+  assert.equal(revisionLabel({ notice: n, fromVersionId: 'v2', toVersionId: 'v3' }), '001차 → 002차')
+  assert.equal(revisionLabel({ notice: n, fromVersionId: 'unknown', toVersionId: 'v2' }), '')
+  assert.equal(revisionLabel({ notice: n }), '001차 → 002차')
+})
 
 test('Korean midnight and a missing time zone are independent of the browser location', () => {
   assert.equal(kstDay('2026-12-31T14:59:59Z'), '2026-12-31')

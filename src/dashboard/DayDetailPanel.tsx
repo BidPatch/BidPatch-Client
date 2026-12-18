@@ -2,7 +2,7 @@ import type { Ref } from 'react'
 import { CalendarDays, ChevronRight, FilePenLine, GitCompareArrows, Timer } from 'lucide-react'
 import { daysLeft } from '../data'
 import type { Go } from '../model'
-import { kstDay, kstTime, type CalendarEvent } from './calendarModel'
+import { kstDay, kstTime, pastActiveDeadline, revisionLabel, type CalendarEvent } from './calendarModel'
 import s from './Dashboard.module.css'
 
 const dateHeading = new Intl.DateTimeFormat('ko-KR', {
@@ -26,13 +26,11 @@ type Props = {
 }
 
 function Revision({ event, go }: { event: CalendarEvent & { type: 'REVISION' }; go: Go }) {
-  const { notice, changes, fromVersionId, toVersionId, comparisonStatus } = event
-  const revision = (id: string) => notice.versions?.find((v) => v.id === id)?.officialRevision
-  const before = fromVersionId ? revision(fromVersionId) : notice.previousRevision
-  const after = toVersionId ? revision(toVersionId) : notice.revision
+  const { notice, changes, toVersionId, comparisonStatus } = event
+  const label = revisionLabel(event)
   return (
     <>
-      {before && after && <p className={s.revisions}>{before}차 → {after}차</p>}
+      {label && <p className={s.revisions}>{label}</p>}
       {comparisonStatus !== 'READY' ? (
         <p>{comparisonStatus === 'FAILED' ? '정정 비교 실패' : '정정 비교 중'}</p>
       ) : changes.length ? (
@@ -60,6 +58,9 @@ function EventDetail({ event, now, go }: { event: CalendarEvent; now: string; go
         {time && <time dateTime={at}>{time}</time>}
       </div>
       <h3>{notice.title}</h3>
+      {pastActiveDeadline(notice, now) && (
+        <p className={s.stale}>입찰 마감이 지났어요. 나라장터에서 최신 기한과 진행 상태를 확인하세요.</p>
+      )}
       {event.type === 'REVISION' && <Revision event={event} go={go} />}
       {event.type === 'SUPPLEMENT' && (
         <>

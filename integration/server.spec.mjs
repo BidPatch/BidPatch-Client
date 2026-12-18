@@ -363,6 +363,54 @@ async function signIn(page) {
   await btn(page, '로그인').click()
 }
 
+test('대시보드를 열어 둔 동안 공고 목록을 재조회하지 않고 새로고침으로 갱신한다', async ({ page }) => {
+  await page.clock.install()
+  const state = await mock(page)
+  await page.goto('./#/home?calendarDay=2026-12-12')
+  await signIn(page)
+  const details = page.locator('#day-details')
+  await expect(details).toContainText('검증용 용역')
+  const reads = state.listReads
+  state.notice.latestVersion.title = '정정된 용역'
+  await page.clock.fastForward(125_000)
+  await expect(details).toContainText('검증용 용역')
+  expect(state.listReads).toBe(reads)
+  await btn(page, '새로고침').click()
+  await expect(details).toContainText('정정된 용역')
+  expect(state.listReads).toBe(reads + 1)
+  expect(state.reviewStarts).toBe(0)
+})
+
+test('탭 복귀 시 한 번만 갱신하고 같은 공식 차수의 내부 버전 변화를 표시한다', async ({ page }) => {
+  const state = await mock(page)
+  await page.goto('./#/home?calendarDay=2026-12-12')
+  await signIn(page)
+  const details = page.locator('#day-details')
+  await expect(details).toContainText('000차 → 001차')
+  const reads = state.listReads
+  state.notice.latestVersion.officialRevision = '000'
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event('visibilitychange'))
+    window.dispatchEvent(new Event('focus'))
+  })
+  await expect(details).toContainText('000차 내 변경 · V1 → V2')
+  expect(state.listReads).toBe(reads + 1)
+  expect(state.reviewStarts).toBe(0)
+})
+
+test('정정 직후 서버가 늦게 예약한 재검토를 새 검토 요청 없이 따라간다', async ({ page }) => {
+  const state = await mock(page)
+  state.docs = [{ id: 'doc', fileName: 'proof.pdf', sizeBytes: 123, uploadedAt: at, isCurrent: true }]
+  await page.goto('./#/home?calendarDay=2026-12-12')
+  await signIn(page)
+  const bar = page.getByRole('region', { name: '미처리 업무' })
+  await expect(bar).toContainText('서류 검토 실행 전 1건')
+  state.reviewStarted = true
+  await expect(bar).toContainText('수집·검토 중 1건', { timeout: 10000 })
+  await expect(bar).toContainText('현재 미처리 업무가 없습니다.', { timeout: 10000 })
+  expect(state.reviewStarts).toBe(0)
+})
+
 test('검토 조회 실패 중에도 마감을 표시하고 날짜 이동 시 서버를 다시 호출하지 않는다', async ({ page }) => {
   const state = await mock(page)
   state.unavailable = ['review-results']

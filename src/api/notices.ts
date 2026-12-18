@@ -203,6 +203,7 @@ async function readNotice(
   partial: boolean,
   versionId?: string,
   reviewId?: string,
+  retryDocumentRace = true,
 ): Promise<Notice> {
   const row = await client.detail(id)
   if (row.trackedNoticeId !== id) throw new ApiError(502)
@@ -250,13 +251,13 @@ async function readNotice(
   if (check && check.noticeVersionId !== selectedId) throw new ApiError(502)
   const [reviewResponse, files, changeRows, submissions] = await Promise.all([
     check ? read('검토 결과', client.review(id, selectedId, reviewId), !reviewId) : null,
-    client.documents ? read('검토 서류', client.documents(id)) : [],
+    client.documents ? read('검토 서류', client.documents(id)) : null,
     check || partial ? read('정정 내역', client.changes(id, historical ? selectedId : undefined)) : [],
     check ? read('제출 상태', client.submissions(id, selectedId)) : null,
   ])
   // Only a missing review and a successfully loaded, empty file list imply no uploads.
   const noUploads = !partial || (unavailable.get('검토 결과') === 404 && files?.length === 0)
-  const review: Review = reviewResponse ?? {
+  let review: Review = reviewResponse ?? {
     noticeVersionId: selectedId,
     status: check?.status !== 'READY' ? 'WAITING_FOR_CHECKLIST' : noUploads ? 'NO_UPLOADS' : 'FAILED',
     result: null,
@@ -267,6 +268,20 @@ async function readNotice(
   if (review.noticeVersionId !== selectedId || (reviewId && review.result && review.result.id !== reviewId))
     throw new ApiError(502)
   const docs = documentsFor(files ?? [], review, retired, historical)
+  // A replacement can land between the two GETs. Never present the old findings
+  // as the review of the new files. Historical reviews keep their pinned set.
+  if (!historical && files && review.status === 'READY' && review.result) {
+    const currentIds = new Set(docs.filter((doc) => doc.current).map((doc) => doc.id))
+    const reviewed = review.result.documentIds
+    if (currentIds.size !== reviewed.length || reviewed.some((id) => !currentIds.has(id))) {
+      if (retryDocumentRace) return readNotice(client, id, retired, partial, versionId, reviewId, false)
+      unavailable.set('검토 결과', 409)
+      review = {
+        ...review, status: 'FAILED', result: null,
+        failure: { message: '현재 서류와 검토한 서류가 달라요. 새로고침으로 최신 결과를 확인하세요.' },
+      }
+    }
+  }
   function proof(p: NoticeProof): Evidence {
     const source =
       p.noticeVersionId === latest?.id ? latest : versions.find((v) => v.id === p.noticeVersionId)

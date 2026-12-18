@@ -5,6 +5,7 @@ import type { Notice, Route } from '../model'
 import type { Session } from './types'
 import { ApiError, baseUrl, createClient, type Client } from './client'
 import { inProgress, loadCurrentNotice, loadNotice, summary } from './notices'
+import { createReviewFollowUp } from './calendarRefresh'
 
 const message = (error: unknown) =>
   error instanceof ApiError ? error.message : '서버 응답을 확인하지 못했습니다.'
@@ -56,6 +57,7 @@ export function useServer(
     return retired.current.get(id)!
   }
   const [notices, setNotices] = useState<Notice[]>()
+  const [reviewFollowUp] = useState(createReviewFollowUp)
   const [error, setError] = useState('')
   const [archive, setArchive] = useState<SavedView>()
   const [generation, refresh] = useState(0)
@@ -97,6 +99,32 @@ export function useServer(
     }
   }, [session])
 
+  // Changing the selected calendar day does not count as returning to the dashboard.
+  const previousPage = useRef(route.page)
+  useEffect(() => {
+    const returning = previousPage.current !== 'home'
+    previousPage.current = route.page
+    if (!session || route.page !== 'home') return
+    let resumeTimer: number
+    const visible = () => !document.hidden && !lifetime.signal.aborted
+    function resume() {
+      clearTimeout(resumeTimer)
+      if (!visible()) return
+      // Returning to a tab can fire both visibilitychange and focus.
+      resumeTimer = window.setTimeout(() => {
+        if (visible()) queueReload()
+      }, 200)
+    }
+    if (returning) resume()
+    window.addEventListener('focus', resume)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      clearTimeout(resumeTimer)
+      window.removeEventListener('focus', resume)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [session, route.page, lifetime, queueReload])
+
   useEffect(() => {
     if (!session) return
     let stopped = false
@@ -104,6 +132,10 @@ export function useServer(
     const active = () => !stopped && !lifetime.signal.aborted
     async function sync() {
       if (!active()) return
+      if (lock.current) {
+        queueReload()
+        return
+      }
       setRefreshing(true)
       try {
         const me = await client.me()
@@ -153,16 +185,17 @@ export function useServer(
       stopped = true
       clearTimeout(timer)
     }
-  }, [session, generation, client, lifetime, endSession])
+  }, [session, generation, client, lifetime, endSession, queueReload])
 
   useEffect(() => {
-    if (!notices || busy || refreshing || !notices.some(inProgress)) return
+    if (!notices || busy || refreshing ||
+      !notices.some((n) => inProgress(n) || reviewFollowUp(n))) return
     let cancelled = false
     const timer = setTimeout(async () => {
       const next = notices.slice()
       for (const [index, n] of notices.entries()) {
         if (cancelled) return
-        if (!inProgress(n)) continue
+        if (!inProgress(n) && !reviewFollowUp(n, true)) continue
         try {
           next[index] = await loadCurrentNotice(client, n.id, excluded(n.id))
         } catch (err) {
@@ -183,7 +216,7 @@ export function useServer(
       cancelled = true
       clearTimeout(timer)
     }
-  }, [notices, busy, refreshing, client, generation])
+  }, [notices, busy, refreshing, client, generation, reviewFollowUp])
 
   const ready = !!notices
   useEffect(() => {
