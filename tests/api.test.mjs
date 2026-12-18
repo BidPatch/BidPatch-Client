@@ -569,3 +569,88 @@ test('서류 검토 실행 API와 NOT_REQUESTED·NEEDS_CONFIRMATION·null nextAc
   assert.equal(notRequestedRow.documents[0].current, true)
   assert.equal(notRequestedRow.items[0].unreviewed, true)
 })
+
+test('loadNotice maps all 6 server revision change categories accurately', async () => {
+  const v1 = {
+    id: 'nv1',
+    versionNumber: 1,
+    officialRevision: '000',
+    title: '공고 V1',
+    noticeAgency: '조달청',
+    bidDeadlineAt: '2026-12-20T09:00:00Z',
+    attachments: [],
+  }
+  const v2 = {
+    ...v1,
+    id: 'nv2',
+    versionNumber: 2,
+    officialRevision: '001',
+    title: '공고 V2',
+  }
+  const categoriesToVerify = [
+    ['DOCUMENT', '첨부 변경'],
+    ['REQUIREMENT', '요건 변경'],
+    ['ELIGIBILITY', '자격 변경'],
+    ['DEADLINE', '마감 변경'],
+    ['RESUBMISSION', '재제출 안내'],
+    ['GENERAL', '일반 변경'],
+    ['ATTACHMENT', '첨부 변경'],
+  ]
+  const loaded = await loadNotice(
+    {
+      detail: async () => ({
+        trackedNoticeId: 'tr',
+        noticeNumber: 'R1',
+        status: 'ACTIVE',
+        latestVersion: v2,
+        collectionStatus: 'READY',
+      }),
+      versions: async () => [v2, v1],
+      checklist: async () => ({
+        noticeVersionId: 'nv2',
+        status: 'READY',
+        checklist: { id: 'cl-2', noticeVersionId: 'nv2', items: [] },
+        failure: null,
+      }),
+      documents: async () => [],
+      review: async () => ({
+        noticeVersionId: 'nv2',
+        status: 'NO_UPLOADS',
+        result: null,
+        history: [],
+        nextCursor: null,
+        failure: null,
+      }),
+      changes: async () => [
+        {
+          changeId: 'chg-1',
+          fromVersionId: 'nv1',
+          toVersionId: 'nv2',
+          detectedAt: '2026-12-18T05:00:00Z',
+          comparisonStatus: 'READY',
+          changes: categoriesToVerify.map(([category]) => ({
+            category,
+            kind: 'UPDATED',
+            summary: `${category} 변경`,
+            checklistItemIds: { before: [], after: [] },
+            beforeEvidence: [],
+            afterEvidence: [],
+          })),
+          failure: null,
+        },
+      ],
+      submissions: async () => ({
+        noticeVersionId: 'nv2',
+        officialRevision: '001',
+        checklistStatus: 'READY',
+        items: [],
+      }),
+    },
+    'tr',
+    new Set(),
+  )
+  assert.deepEqual(
+    loaded.changes.map((c) => c.category),
+    categoriesToVerify.map(([, expected]) => expected),
+  )
+})

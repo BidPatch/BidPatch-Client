@@ -144,11 +144,20 @@ function ListView({
       : page === 'changes'
         ? [
             { value: 'all', label: '전체', count: changes.length },
-            ...(['요건 변경', '마감 변경', '첨부 변경', '일반 변경'] as const).map((category) => ({
-              value: category,
-              label: category,
-              count: changes.filter((row) => row.change.category === category).length,
-            })),
+            ...(['요건 변경', '마감 변경', '첨부 변경', '자격 변경', '재제출 안내', '일반 변경'] as const)
+              .filter(
+                (category) =>
+                  category === '요건 변경' ||
+                  category === '마감 변경' ||
+                  category === '첨부 변경' ||
+                  category === '일반 변경' ||
+                  changes.some((row) => row.change.category === category),
+              )
+              .map((category) => ({
+                value: category,
+                label: category,
+                count: changes.filter((row) => row.change.category === category).length,
+              })),
           ]
         : page === 'tasks'
           ? [
@@ -604,9 +613,9 @@ function ChangeRows({ rows, go }: { rows: ChangeRow[]; go: ViewProps['go'] }) {
             <div className={styles.changeTitle}>
               <Badge
                 tone={
-                  change.category === '요건 변경'
+                  change.category === '요건 변경' || change.category === '자격 변경'
                     ? 'purple'
-                    : change.category === '마감 변경'
+                    : change.category === '마감 변경' || change.category === '재제출 안내'
                       ? 'orange'
                       : 'blue'
                 }

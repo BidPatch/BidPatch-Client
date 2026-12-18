@@ -152,7 +152,14 @@ export interface Comparison {
   comparisonStatus: Job
   changes:
     | {
-        category: 'REQUIREMENT' | 'DEADLINE' | 'ATTACHMENT' | 'GENERAL'
+        category:
+          | 'DOCUMENT'
+          | 'REQUIREMENT'
+          | 'ELIGIBILITY'
+          | 'DEADLINE'
+          | 'RESUBMISSION'
+          | 'GENERAL'
+          | 'ATTACHMENT'
         kind: string
         summary: string
         checklistItemIds: { before: string[]; after: string[] }

@@ -50,7 +50,7 @@ export interface Item {
 export interface Change {
   id: string
   changeId?: string
-  category: '요건 변경' | '마감 변경' | '첨부 변경' | '일반 변경'
+  category: '요건 변경' | '자격 변경' | '마감 변경' | '첨부 변경' | '재제출 안내' | '일반 변경'
   summary: string
   beforeList?: Evidence[]
   afterList?: Evidence[]

@@ -671,7 +671,9 @@ function Changes({
 }: Pick<DetailProps, 'notice' | 'route' | 'go'> & { openEvidence: (evidence: Evidence) => void }) {
   const [filter, setFilter] = useState<'all' | Change['category']>('all')
   const categories: Change['category'][] = ['요건 변경', '마감 변경', '첨부 변경']
-  if (notice.changes.some((change) => change.category === '일반 변경')) categories.push('일반 변경')
+  for (const extra of ['자격 변경', '재제출 안내', '일반 변경'] as const) {
+    if (notice.changes.some((change) => change.category === extra)) categories.push(extra)
+  }
   const compared = notice.comparisonStatus
     ? notice.comparisonStatus === 'READY'
     : notice.versionId

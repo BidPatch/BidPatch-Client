@@ -14,8 +14,11 @@ import type {
 
 const categories = {
   REQUIREMENT: '요건 변경',
+  ELIGIBILITY: '자격 변경',
   DEADLINE: '마감 변경',
+  DOCUMENT: '첨부 변경',
   ATTACHMENT: '첨부 변경',
+  RESUBMISSION: '재제출 안내',
   GENERAL: '일반 변경',
 } as const
 
