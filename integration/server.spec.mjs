@@ -76,6 +76,7 @@ async function mock(page) {
     result: null,
     loseReceipt: false,
     listError: false,
+    notifications: [],
   }
   await page.route('**/api/v1/**', async (route) => {
     const req = route.request()
@@ -128,6 +129,41 @@ async function mock(page) {
       })
     }
     if (p === '/users/me') return json({ user: state.account })
+    if (p === '/notifications/unread-count') {
+      const unreadCount = state.notifications.filter((n) => !n.read).length
+      const latestNotificationId = state.notifications[0]?.id ?? null
+      return json({ unreadCount, latestNotificationId })
+    }
+    if (p === '/notifications/read-all') {
+      expect(req.method()).toBe('POST')
+      const readAt = '2026-12-18T06:10:00Z'
+      let updatedCount = 0
+      for (const item of state.notifications) {
+        if (!item.read) {
+          item.read = true
+          item.readAt = readAt
+          updatedCount++
+        }
+      }
+      return json({ updatedCount, readAt })
+    }
+    if (p.startsWith('/notifications/') && p.endsWith('/read')) {
+      expect(req.method()).toBe('PATCH')
+      const notifId = p.split('/')[2]
+      const target = state.notifications.find((n) => n.id === notifId)
+      if (!target) return json({ code: 'RESOURCE_NOT_FOUND' }, 404)
+      if (!target.read) {
+        target.read = true
+        target.readAt = '2026-12-18T06:05:00Z'
+      }
+      return json(target)
+    }
+    if (p === '/notifications') {
+      const unreadOnly = url.searchParams.get('unreadOnly') === 'true'
+      const unreadCount = state.notifications.filter((n) => !n.read).length
+      const items = unreadOnly ? state.notifications.filter((n) => !n.read) : state.notifications
+      return json({ items, unreadCount, nextCursor: null })
+    }
     if (p === '/tracked-notice-imports') {
       expect(req.method()).toBe('POST')
       expect(await req.headerValue('cookie')).toBeNull()
@@ -720,4 +756,62 @@ test('조달청 인증 설정 오류는 접수 성공이나 재시도 가능한 
   await expect(btn(panel(page), '상세 보기')).toHaveCount(0)
   expect(state.registrations).toHaveLength(1)
   expect(state.listReads).toBe(1)
+})
+
+test('서버 인앱 알림 뱃지·안 읽은 알림 필터·클릭 이동·모두 읽음 처리가 동작한다', async ({ page }) => {
+  const state = await mock(page)
+  state.notifications = [
+    {
+      id: 'ntf-2',
+      type: 'REVISION_READY',
+      title: '정정공고(001)가 반영되었습니다',
+      body: '검증용 용역 · 변경 1건 반영',
+      trackedNoticeId: 'tr',
+      noticeVersionId: 'nv2',
+      changeId: 'chg',
+      reviewId: null,
+      targetTab: 'CHANGES',
+      read: false,
+      readAt: null,
+      createdAt: '2026-12-18T06:00:00Z',
+    },
+    {
+      id: 'ntf-1',
+      type: 'AUTO_REVIEW_ACTION_REQUIRED',
+      title: '정정 후 서류 보완이 필요합니다',
+      body: '검증용 용역 · 보완 필요 1건',
+      trackedNoticeId: 'tr',
+      noticeVersionId: 'nv2',
+      changeId: null,
+      reviewId: 'rev',
+      targetTab: 'CHECKLIST',
+      read: false,
+      readAt: null,
+      createdAt: '2026-12-18T05:55:00Z',
+    },
+  ]
+  await page.goto('./#/notices')
+  await signIn(page)
+
+  const bell = btn(page, '알림')
+  await expect(bell).toContainText('2')
+  await bell.click()
+
+  const dialog = page.getByRole('dialog', { name: '알림' })
+  await expect(dialog).toContainText('정정공고(001)가 반영되었습니다')
+  await expect(dialog).toContainText('정정 후 서류 보완이 필요합니다')
+
+  await dialog.getByRole('button', { name: /정정공고\(001\)가 반영되었습니다/ }).click()
+  await expect(tab(page, '정정 비교')).toHaveAttribute('aria-selected', 'true')
+  await expect(bell).toContainText('1')
+
+  await bell.click()
+  await dialog.getByLabel('안 읽은 알림만').check()
+  await expect(dialog).not.toContainText('정정공고(001)가 반영되었습니다')
+  await expect(dialog).toContainText('정정 후 서류 보완이 필요합니다')
+
+  await btn(dialog, '모두 읽음').click()
+  await expect(dialog).toContainText('안 읽은 알림이 없습니다.')
+  await btn(dialog, '닫기').click()
+  await expect(bell).not.toContainText('1')
 })

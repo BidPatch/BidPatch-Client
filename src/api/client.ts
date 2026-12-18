@@ -5,6 +5,9 @@ import type {
   Comparison,
   DocumentDto,
   ImportResult,
+  MarkAllReadResponse,
+  NotificationDto,
+  NotificationPage,
   Page,
   Review,
   Session,
@@ -12,6 +15,7 @@ import type {
   Submission,
   Submissions,
   Tracked,
+  UnreadCountResponse,
   User,
   Version,
 } from './types.ts'
@@ -250,6 +254,20 @@ export function createClient(
         path(id) + '/submission-statuses/' + segment(unit),
         json({ noticeVersionId, markedSubmitted }, 'PUT'),
       ),
+    notifications: (params?: { unreadOnly?: boolean; limit?: number; cursor?: string }) =>
+      request<NotificationPage>(
+        '/notifications' +
+          query({
+            unreadOnly: params?.unreadOnly ? 'true' : undefined,
+            limit: params?.limit ? String(params.limit) : undefined,
+            cursor: params?.cursor,
+          }),
+      ),
+    unreadNotificationCount: () => request<UnreadCountResponse>('/notifications/unread-count'),
+    markNotificationRead: (id: string) =>
+      request<NotificationDto>('/notifications/' + segment(id) + '/read', { method: 'PATCH' }),
+    markAllNotificationsRead: () =>
+      request<MarkAllReadResponse>('/notifications/read-all', { method: 'POST' }),
   }
 }
 export type Client = ReturnType<typeof createClient>

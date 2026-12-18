@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createClient, collect, ApiError } from '../src/api/client.ts'
 import { mergeItems, submissionUnits, loadNotice, inProgress } from '../src/api/notices.ts'
+import { notificationBadge, notificationRoute } from '../src/api/notifications.ts'
 import { demoSelection, createDemo, completeDemo } from '../src/demo.ts'
 import {
   currentDocs,
@@ -653,4 +654,64 @@ test('loadNotice maps all 6 server revision change categories accurately', async
     loaded.changes.map((c) => c.category),
     categoriesToVerify.map(([, expected]) => expected),
   )
+})
+
+test('notification API methods and route/badge helpers match server contract', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({ url: String(url), method: init.method ?? 'GET' })
+    if (String(url).includes('/notifications/unread-count')) {
+      return Response.json({ unreadCount: 2, latestNotificationId: '102' })
+    }
+    if (String(url).includes('/notifications/102/read')) {
+      return Response.json({
+        id: '102',
+        type: 'REVISION_READY',
+        title: '정정공고(001)가 반영되었습니다',
+        body: '변경 2건 반영',
+        trackedNoticeId: 'tr-1',
+        noticeVersionId: 'nv-2',
+        changeId: 'chg-1',
+        reviewId: null,
+        targetTab: 'CHANGES',
+        read: true,
+        readAt: '2026-12-18T06:00:00Z',
+        createdAt: '2026-12-18T05:50:00Z',
+      })
+    }
+    if (String(url).includes('/notifications/read-all')) {
+      return Response.json({ updatedCount: 1, readAt: '2026-12-18T06:01:00Z' })
+    }
+    return Response.json({ items: [], unreadCount: 2, nextCursor: null })
+  })
+
+  const client = createClient('https://api.example', 'token-1')
+  const count = await client.unreadNotificationCount()
+  assert.deepEqual(count, { unreadCount: 2, latestNotificationId: '102' })
+  await client.notifications({ unreadOnly: true, limit: 25, cursor: '100' })
+  const marked = await client.markNotificationRead('102')
+  assert.equal(marked.read, true)
+  const readAll = await client.markAllNotificationsRead()
+  assert.equal(readAll.updatedCount, 1)
+
+  assert.deepEqual(calls, [
+    { url: 'https://api.example/notifications/unread-count', method: 'GET' },
+    { url: 'https://api.example/notifications?unreadOnly=true&limit=25&cursor=100', method: 'GET' },
+    { url: 'https://api.example/notifications/102/read', method: 'PATCH' },
+    { url: 'https://api.example/notifications/read-all', method: 'POST' },
+  ])
+
+  assert.deepEqual(notificationBadge('REVISION_READY'), { label: '정정', tone: 'revision' })
+  assert.deepEqual(notificationBadge('AUTO_REVIEW_ACTION_REQUIRED'), {
+    label: '보완 필요',
+    tone: 'warn',
+  })
+  assert.deepEqual(notificationBadge('CHECKLIST_READY'), { label: '체크리스트', tone: 'done' })
+  assert.deepEqual(notificationBadge('COLLECTION_FAILED'), { label: '실패', tone: 'fail' })
+
+  assert.deepEqual(
+    notificationRoute(marked, [{ id: 'tr-1' }]),
+    { page: 'detail', id: 'tr-1', tab: 'changes' },
+  )
+  assert.deepEqual(notificationRoute(marked, [{ id: 'other' }]), { page: 'notices' })
 })

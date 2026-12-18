@@ -280,6 +280,7 @@ export function useServer(
 
   const selected = key ? (archive?.key === key ? archive.data : undefined) : current
   const archiveError = key && archive?.key === key ? archive.error : undefined
+  const hasInProgress = Boolean(notices?.some(inProgress))
   return {
     client,
     user,
@@ -287,6 +288,8 @@ export function useServer(
     selected,
     now,
     busy: busy || refreshing,
+    hasInProgress,
+    queueReload,
     logout,
     registration,
     retry,
