@@ -3,6 +3,7 @@ export interface User {
   name: string
   email: string
   emailVerifiedAt?: string | null
+  emailNotificationsEnabled?: boolean
 }
 export interface EmailVerificationSent {
   email: string
@@ -204,6 +205,7 @@ export type NotificationType =
   | 'AUTO_REVIEW_ACTION_REQUIRED'
   | 'REVIEW_FAILED'
   | 'COLLECTION_FAILED'
+  | 'DEADLINE_APPROACHING'
 export type NotificationTargetTab = 'CHECKLIST' | 'CHANGES' | 'DOCUMENTS' | 'SUBMISSION'
 export interface NotificationDto {
   id: string

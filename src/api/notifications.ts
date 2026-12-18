@@ -19,6 +19,8 @@ export function notificationBadge(type: NotificationType): NotificationBadgeMeta
       return { label: '정정', tone: 'revision' }
     case 'AUTO_REVIEW_ACTION_REQUIRED':
       return { label: '보완 필요', tone: 'warn' }
+    case 'DEADLINE_APPROACHING':
+      return { label: '마감 임박', tone: 'warn' }
     case 'CHECKLIST_READY':
       return { label: '체크리스트', tone: 'done' }
     case 'REVIEW_READY':

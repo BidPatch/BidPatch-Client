@@ -708,6 +708,11 @@ test('notification API methods and route/badge helpers match server contract', a
   })
   assert.deepEqual(notificationBadge('CHECKLIST_READY'), { label: '체크리스트', tone: 'done' })
   assert.deepEqual(notificationBadge('COLLECTION_FAILED'), { label: '실패', tone: 'fail' })
+  assert.deepEqual(notificationBadge('DEADLINE_APPROACHING'), { label: '마감 임박', tone: 'warn' })
+  assert.deepEqual(
+    notificationRoute({ ...marked, type: 'DEADLINE_APPROACHING', targetTab: 'SUBMISSION' }, [{ id: 'tr-1' }]),
+    { page: 'detail', id: 'tr-1', tab: 'submission' },
+  )
 
   assert.deepEqual(
     notificationRoute(marked, [{ id: 'tr-1' }]),
@@ -767,4 +772,21 @@ test('email verification errors expose remaining attempts, retry-after and Korea
   assert.match((await client.verifyEmailCode('a@b.test', '000000').catch((e) => e)).message, /만료/)
   assert.match((await client.requestEmailVerification('a@b.test').catch((e) => e)).message, /인증 메일을 보내지 못했습니다/)
   assert.match((await client.signup('홍', 'a@b.test', 'password1', 'old').catch((e) => e)).message, /이메일 인증을 완료/)
+})
+
+test('notification preferences PATCH sends the flag with the access token and returns the updated user', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({ url, method: init.method, body: JSON.parse(init.body), auth: init.headers.get('Authorization') })
+    return Response.json({ user: { id: '1', name: '홍', email: 'a@b.test', emailNotificationsEnabled: false } })
+  })
+  const client = createClient('/api/v1', 'access')
+  const { user } = await client.updateNotificationPreferences(false)
+  assert.equal(user.emailNotificationsEnabled, false)
+  assert.deepEqual(calls, [{
+    url: '/api/v1/users/me/notification-preferences',
+    method: 'PATCH',
+    body: { emailNotificationsEnabled: false },
+    auth: 'Bearer access',
+  }])
 })
