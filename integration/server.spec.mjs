@@ -79,6 +79,8 @@ async function mock(page) {
     loseReceipt: false,
     listError: false,
     notifications: [],
+    preferenceCalls: [],
+    failPreference: false,
   }
   await page.route('**/api/v1/**', async (route) => {
     const req = route.request()
@@ -159,6 +161,14 @@ async function mock(page) {
       })
     }
     if (p === '/users/me') return json({ user: state.account })
+    if (p === '/users/me/notification-preferences') {
+      expect(req.method()).toBe('PATCH')
+      const { emailNotificationsEnabled } = req.postDataJSON()
+      if (state.failPreference) return json({ code: 'INTERNAL_ERROR' }, 500)
+      state.account = { ...state.account, emailNotificationsEnabled }
+      state.preferenceCalls.push(emailNotificationsEnabled)
+      return json({ user: state.account })
+    }
     if (p === '/notifications/unread-count') {
       const unreadCount = state.notifications.filter((n) => !n.read).length
       const latestNotificationId = state.notifications[0]?.id ?? null
@@ -909,4 +919,58 @@ test('서버 인앱 알림 뱃지·안 읽은 알림 필터·클릭 이동·모�
   await expect(dialog).toContainText('안 읽은 알림이 없습니다.')
   await btn(dialog, '닫기').click()
   await expect(bell).not.toContainText('1')
+})
+
+test('내 계정에서 이메일 알림을 끄고 켜며, 마감 임박 알림은 제출 표시 탭으로 이동한다', async ({ page }) => {
+  const state = await mock(page)
+  state.account = { ...user, emailVerifiedAt: at, emailNotificationsEnabled: true }
+  state.notifications = [{
+    id: 'ntf-3',
+    type: 'DEADLINE_APPROACHING',
+    title: '입찰 마감이 24시간 안으로 다가왔습니다',
+    body: '검증용 용역 · 미제출 1건',
+    trackedNoticeId: 'tr',
+    noticeVersionId: 'nv2',
+    changeId: null,
+    reviewId: null,
+    targetTab: 'SUBMISSION',
+    read: false,
+    readAt: null,
+    createdAt: '2026-12-18T06:00:00Z',
+  }]
+  await page.goto('./#/notices')
+  await signIn(page)
+
+  await btn(page, '내 계정').click()
+  const account = page.getByRole('dialog', { name: '내 계정' })
+  const toggle = account.getByRole('checkbox', { name: '이메일 알림 받기' })
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  state.failPreference = true
+  await toggle.click()
+  await expect(account.getByRole('alert')).toBeVisible()
+  await expect(toggle).not.toBeChecked()
+  state.failPreference = false
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  expect(state.preferenceCalls).toEqual([false, true])
+  await btn(account, '닫기').click()
+
+  await btn(page, '알림').click()
+  const dialog = page.getByRole('dialog', { name: '알림' })
+  await expect(dialog).toContainText('마감 임박')
+  await dialog.getByRole('button', { name: /입찰 마감이 24시간 안으로 다가왔습니다/ }).click()
+  await expect(tab(page, '제출 표시')).toHaveAttribute('aria-selected', 'true')
+})
+
+test('이메일 인증 전 계정은 이메일 알림 설정을 바꿀 수 없다', async ({ page }) => {
+  const state = await mock(page)
+  state.account = { ...user, emailVerifiedAt: null, emailNotificationsEnabled: true }
+  await page.goto('./#/notices')
+  await signIn(page)
+  await btn(page, '내 계정').click()
+  const account = page.getByRole('dialog', { name: '내 계정' })
+  await expect(account.getByRole('checkbox', { name: '이메일 알림 받기' })).toBeDisabled()
+  await expect(account).toContainText('이메일 인증을 마친 계정만')
 })

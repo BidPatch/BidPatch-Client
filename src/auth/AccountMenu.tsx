@@ -332,9 +332,14 @@ export function LoginGate({ onLogin, message }: LoginGateProps) {
 interface AccountMenuProps {
   onSessionChange: () => void
   session?: Session
+  onEmailNotificationsChange?: (enabled: boolean) => Promise<void>
 }
 
-export default function AccountMenu({ onSessionChange, session: serverSession }: AccountMenuProps) {
+export default function AccountMenu({
+  onSessionChange,
+  session: serverSession,
+  onEmailNotificationsChange,
+}: AccountMenuProps) {
   const [authenticate] = useState(createAccounts)
   const [demoEmail, setDemoEmail] = useState('')
   const user = serverSession?.user
@@ -344,6 +349,8 @@ export default function AccountMenu({ onSessionChange, session: serverSession }:
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [savingPreference, setSavingPreference] = useState(false)
+  const [preferenceError, setPreferenceError] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
   const address = useRef<HTMLInputElement>(null)
   const password = useRef<HTMLInputElement>(null)
@@ -361,7 +368,23 @@ export default function AccountMenu({ onSessionChange, session: serverSession }:
     if (dialog.current?.open) address.current?.focus()
   }
 
+  async function changeEmailNotifications(enabled: boolean) {
+    if (!onEmailNotificationsChange || savingPreference) return
+    setSavingPreference(true)
+    setPreferenceError('')
+    try {
+      await onEmailNotificationsChange(enabled)
+    } catch (reason) {
+      setPreferenceError(
+        reason instanceof Error && reason.message ? reason.message : '설정을 저장하지 못했어요. 다시 시도해 주세요.',
+      )
+    } finally {
+      setSavingPreference(false)
+    }
+  }
+
   function close() {
+    setPreferenceError('')
     dialog.current?.close()
     if (address.current) address.current.value = ''
     reset()
@@ -465,6 +488,30 @@ export default function AccountMenu({ onSessionChange, session: serverSession }:
           {signedIn ? (
             <>
               <p className={styles.identity}>{user?.email ?? demoEmail}</p>
+              {user && onEmailNotificationsChange && (
+                <div className={styles.preference}>
+                  <label className={styles.toggle}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(user.emailVerifiedAt) && user.emailNotificationsEnabled !== false}
+                      disabled={savingPreference || !user.emailVerifiedAt}
+                      aria-describedby="email-notifications-guide"
+                      onChange={(event) => void changeEmailNotifications(event.currentTarget.checked)}
+                    />
+                    이메일 알림 받기
+                  </label>
+                  <small id="email-notifications-guide">
+                    {user.emailVerifiedAt
+                      ? '정정공고 반영, 정정 후 서류 보완 필요, 마감 24시간 전 알림을 메일로도 보내요.'
+                      : '이메일 인증을 마친 계정만 메일 알림을 받을 수 있어요.'}
+                  </small>
+                  {preferenceError && (
+                    <p className={styles.error} role="alert">
+                      {preferenceError}
+                    </p>
+                  )}
+                </div>
+              )}
               <button className={styles.primary} onClick={() => changeSession('')}>
                 로그아웃
               </button>
