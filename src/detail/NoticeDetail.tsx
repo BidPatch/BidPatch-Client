@@ -1719,6 +1719,7 @@ function DetailContent(props: DetailProps) {
   const canStartReview =
     Boolean(props.startReview) &&
     !notice.historical &&
+    !notice.unavailable?.includes('검토 결과') &&
     notice.checklistStatus === 'READY' &&
     documentCount > 0 &&
     (notice.phase === 'NOT_REQUESTED' || notice.phase === 'FAILED')

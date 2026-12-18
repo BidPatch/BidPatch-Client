@@ -1,17 +1,19 @@
 import { ArrowRight, ClipboardList, Info } from 'lucide-react'
 import type { ViewProps } from '../model'
+import { pastActiveDeadline } from './calendarModel'
 import s from './Dashboard.module.css'
 
-type Props = Pick<ViewProps, 'notices' | 'go'> & {
+type Props = Pick<ViewProps, 'notices' | 'go' | 'now'> & {
   supplementCount: number
   checkCount: number
   unavailable: string[]
 }
 
-export default function PendingTaskBar({ notices, go, supplementCount, checkCount, unavailable }: Props) {
+export default function PendingTaskBar({ notices, go, now, supplementCount, checkCount, unavailable }: Props) {
   const total = supplementCount + checkCount
+  const overdue = notices.filter((n) => pastActiveDeadline(n, now)).length
   const failed = notices.filter((n) => n.phase === 'FAILED' &&
-    (n.checklistStatus === 'FAILED' || !n.unavailable?.length)).length
+    (n.checklistStatus === 'FAILED' || !n.unavailable?.includes('검토 결과'))).length
   const noUploads = notices.filter((n) => n.status === 'ACTIVE' && n.phase === 'NO_UPLOADS' &&
     !n.unavailable?.includes('검토 결과')).length
   const notRequested = notices.filter((n) => n.status === 'ACTIVE' && n.phase === 'NOT_REQUESTED' &&
@@ -23,6 +25,7 @@ export default function PendingTaskBar({ notices, go, supplementCount, checkCoun
     unavailable.length > 0 && unavailable.join('·') + ' 조회 불가',
     failed > 0 && '조회·분석 실패 ' + failed + '건',
     running > 0 && '수집·검토 중 ' + running + '건',
+    overdue > 0 && '마감이 지났지만 진행 중으로 표시되는 공고 ' + overdue + '건',
     notRequested > 0 && '서류 검토 실행 전 ' + notRequested + '건',
     noUploads > 0 && '검토 서류 미등록 ' + noUploads + '건',
   ].filter(Boolean)

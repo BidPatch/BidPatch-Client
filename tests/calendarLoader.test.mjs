@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ApiError } from '../src/api/client.ts'
+import { createReviewFollowUp } from '../src/api/calendarRefresh.ts'
 import { inProgress, loadCurrentNotice, loadNotice } from '../src/api/notices.ts'
 import { buildCalendar } from '../src/dashboard/calendarModel.ts'
 
@@ -40,6 +41,32 @@ const base = {
 }
 const fail = (status) => async () => { throw new ApiError(status) }
 const load = (client) => loadCurrentNotice({ ...base, ...client }, 'n', new Set())
+
+test('정정 직후 검토 예약 대기 중 렌더링 횟수와 무관하게 버전당 두 번만 추가 조회한다', async () => {
+  const check = createReviewFollowUp()
+  const n = await load({ review: async () => ({ noticeVersionId: 'v2', status: 'NOT_REQUESTED', result: null }) })
+  assert.equal(!!inProgress(n), false)
+  for (let i = 0; i < 5; i++) assert.equal(check(n), true)
+  assert.equal(check(n, true), true)
+  assert.equal(check({ ...n }, true), true)
+  assert.equal(check(n), false)
+  assert.equal(check(n, true), false)
+  assert.equal(check({ ...n, id: 'other' }), true)
+  assert.equal(check({ ...n, versionId: 'v3', comparisons: [{ ...comparison, toVersionId: 'v3' }] }), true)
+})
+
+test('최초 검토, 이전 버전, 파일 없음, 다른 비교 상태, 실패한 검토는 추가 예약 확인 대상에서 제외한다', async () => {
+  const n = await load({ review: async () => ({ noticeVersionId: 'v2', status: 'NOT_REQUESTED', result: null }) })
+  const check = createReviewFollowUp()
+  for (const except of [
+    { comparisons: [] }, { historical: true }, { refreshFailed: true }, { status: 'ENDED' },
+    { phase: 'FAILED' }, { phase: 'RUNNING' }, { phase: 'READY' }, { items: [] },
+    { checklistStatus: 'FAILED' }, { documents: [{ current: false }] }, { documents: [] },
+    { comparisons: [{ ...comparison, toVersionId: 'v1' }] },
+    { comparisons: [{ ...comparison, comparisonStatus: 'FAILED' }] },
+  ]) assert.equal(check({ ...n, ...except }, true), false)
+  assert.equal(check(n), true)
+})
 
 test('정정 한 건의 여러 변경점과 최신 검토 완료 시각을 보존한다', async () => {
   const row = await load()
@@ -115,6 +142,40 @@ test('정정·제출 상태·서류·버전 이력 조회 실패가 현재 검�
   assert.equal(row.reviewCompletedAt, result.completedAt)
   assert.equal(row.deadline, version.bidDeadlineAt)
   assert.deepEqual(row.comparisons, [])
+})
+
+test('서류 교체와 검토 조회가 겹치면 한 번만 다시 읽고 일치하는 결과로 집계한다', async () => {
+  let reads = 0
+  const row = await load({
+    documents: async () => [{ id: 'new', isCurrent: true, replacesDocumentId: 'doc' }],
+    review: async () => ({
+      ...await base.review(),
+      result: ++reads === 1 ? result : { ...result, id: 'new-review', documentIds: ['new'] },
+    }),
+  })
+  assert.equal(reads, 2)
+  assert.equal(row.reviewResultId, 'new-review')
+  assert.deepEqual(row.reviewDocumentIds, ['new'])
+  assert.equal(buildCalendar([row]).supplementCount, 1)
+})
+
+test('계속 다른 서류의 결과가 오면 최신 업무에서 제외하되 과거 검토와 마감을 보존한다', async () => {
+  let reads = 0
+  const documents = async () => {
+    reads++
+    return [{ id: 'doc', isCurrent: false }, { id: 'new', isCurrent: true, replacesDocumentId: 'doc' }]
+  }
+  const row = await load({ documents })
+  assert.equal(reads, 2)
+  assert.equal(row.phase, 'FAILED')
+  assert.deepEqual(row.unavailable, ['검토 결과'])
+  assert.equal(row.reviewResultId, undefined)
+  assert.equal(row.items[0].unreviewed, true)
+  assert.equal(buildCalendar([row]).supplementCount, 0)
+  assert.equal(row.deadline, version.bidDeadlineAt)
+  const old = await loadNotice({ ...base, documents }, 'n', new Set(), 'v2', 'r2')
+  assert.equal(old.reviewResultId, 'r2')
+  assert.equal(reads, 3)
 })
 
 test('체크리스트 미수신 시 독립적인 정정 내역과 공고 마감만 보존한다', async () => {

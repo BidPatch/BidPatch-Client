@@ -32,6 +32,7 @@ export default function Dashboard({ notices, now, go, route }: ViewProps) {
     <div className={s.home}>
       <PendingTaskBar
         notices={notices}
+        now={now}
         supplementCount={calendar.supplementCount}
         checkCount={calendar.checkCount}
         unavailable={unavailable}
