@@ -667,6 +667,14 @@ function Workspace({
             <AccountMenu
               session={session && { ...session, user: server.user ?? session.user }}
               onSessionChange={live ? server.logout : resetWorkspace}
+              onEmailNotificationsChange={
+                live
+                  ? async (enabled) => {
+                      const { user } = await server.client.updateNotificationPreferences(enabled)
+                      server.setUser(user)
+                    }
+                  : undefined
+              }
             />
           </div>
         </header>

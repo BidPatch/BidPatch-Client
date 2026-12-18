@@ -211,6 +211,11 @@ export function createClient(
       return { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt, user }
     },
     me: () => request<{ user: User }>('/users/me'),
+    updateNotificationPreferences: (emailNotificationsEnabled: boolean) =>
+      request<{ user: User }>(
+        '/users/me/notification-preferences',
+        json({ emailNotificationsEnabled }, 'PATCH'),
+      ),
     logout: () => request<void>('/auth/logout', { method: 'POST' }, false, true),
     importNotices: (candidates: Candidate[], key: string) =>
       request<Pick<ImportResult, 'importId' | 'status'>>('/tracked-notice-imports', {

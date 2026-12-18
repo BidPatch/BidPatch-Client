@@ -164,3 +164,26 @@
   color: #1f7a4d;
   font-weight: 650;
 }
+
+.preference {
+  margin-top: 14px;
+}
+.preference small {
+  display: block;
+  margin-top: 4px;
+  color: #595c6c;
+  font-size: 13px;
+}
+.modal label.toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 0;
+  cursor: pointer;
+}
+.modal .toggle input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--purple);
+}

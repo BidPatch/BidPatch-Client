@@ -317,6 +317,7 @@ export function useServer(
   return {
     client,
     user,
+    setUser,
     notices: notices ?? [],
     selected,
     now,
