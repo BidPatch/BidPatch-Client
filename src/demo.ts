@@ -36,7 +36,8 @@ export function createDemo(): DemoNotice[] {
       checklistStatus: 'READY',
       comparisonStatus: 'READY',
       reviewDocumentIds: documentIds,
-      history: [{ reviewId: 'demo-1', status: 'READY', createdAt: '2026-12-12T09:15:00+09:00' }],
+      reviewResultId: 'demo-1',
+      history: [{ reviewId: 'demo-1', status: 'READY', createdAt: n.reviewCompletedAt ?? demoNow }],
       snapshots: { 'demo-1': { items: n.items, documentIds, versionId: current.id } },
     }
   })
@@ -45,11 +46,14 @@ export function createDemo(): DemoNotice[] {
 export function completeDemo(n: DemoNotice): DemoNotice {
   const next = finishReview(n)
   const documentIds = currentDocs(n.documents).map((d) => d.id)
-  if (!documentIds.length || !n.versionId) return { ...next, reviewDocumentIds: [] }
+  if (!documentIds.length || !n.versionId)
+    return { ...next, reviewDocumentIds: [], reviewCompletedAt: undefined, reviewResultId: undefined }
   const reviewId = 'demo-' + ((n.history?.length ?? 0) + 1)
   const run = { reviewId, status: 'READY' as const, createdAt: demoNow }
   return {
     ...next,
+    reviewResultId: reviewId,
+    reviewCompletedAt: demoNow,
     history: [run, ...(n.history ?? [])],
     reviewDocumentIds: documentIds,
     snapshots: {

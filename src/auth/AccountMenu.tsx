@@ -6,6 +6,10 @@ import type { Session } from '../api/types'
 import { createAccounts, sample } from './accounts'
 import styles from './AccountMenu.module.css'
 
+const exampleAccount = import.meta.env.VITE_EXAMPLE_API === 'true'
+  ? { email: 'demo@bidpatch.example', password: 'BidPatchDemo123!' }
+  : null
+
 interface LoginGateProps {
   onLogin: (session: Session) => void
   message?: string
@@ -33,11 +37,14 @@ export function LoginGate({ onLogin, message }: LoginGateProps) {
     if (!nextSignup) (success ? password : email).current?.focus()
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy || !email.current || !password.current) return
-    const address = email.current.value.trim()
-    const secret = password.current.value
+    if (!email.current || !password.current) return
+    void authenticate(email.current.value.trim(), password.current.value)
+  }
+
+  async function authenticate(address: string, secret: string) {
+    if (busy || !password.current) return
     const displayName = name.current?.value.trim()
     setNotice('')
     setError('')
@@ -47,6 +54,12 @@ export function LoginGate({ onLogin, message }: LoginGateProps) {
         if (!displayName) {
           setError('이름을 입력해 주세요.')
           name.current?.focus()
+          return
+        }
+        const length = [...secret].length
+        if (length < 8 || length > 128) {
+          setError('비밀번호를 8자 이상 128자 이하로 입력해 주세요.')
+          password.current.focus()
           return
         }
         await api.signup(displayName, address, secret)
@@ -69,6 +82,22 @@ export function LoginGate({ onLogin, message }: LoginGateProps) {
           BidPatch
         </div>
         <h1 id="login-title">{title}</h1>
+        {exampleAccount && (
+          <div className={`${styles.info} ${styles.identity}`}>
+            <div className={styles.heading}><span>예제 공고 전용</span></div>
+            <p>실제 계정 대신 아래 시연 계정을 사용해 주세요.</p>
+            <p>이메일 {exampleAccount.email}</p>
+            <p>비밀번호 {exampleAccount.password}</p>
+            <button
+              className={styles.sample}
+              type="button"
+              disabled={busy}
+              onClick={() => void authenticate(exampleAccount.email, exampleAccount.password)}
+            >
+              시연 계정으로 시작하기
+            </button>
+          </div>
+        )}
         {notice && (
           <p className={styles.success} role="status">
             {notice}
@@ -100,10 +129,12 @@ export function LoginGate({ onLogin, message }: LoginGateProps) {
               type="password"
               name="password"
               autoComplete={signup ? 'new-password' : 'current-password'}
+              aria-describedby={signup ? 'signup-password-guide' : undefined}
               required
               readOnly={busy}
             />
           </label>
+          {signup && <small id="signup-password-guide">비밀번호는 8자 이상 128자 이하로 입력해 주세요.</small>}
           {error && (
             <p className={styles.error} role="alert">
               {error}
@@ -112,14 +143,16 @@ export function LoginGate({ onLogin, message }: LoginGateProps) {
           <button className={styles.primary} type="submit" disabled={busy}>
             {busy ? '확인 중…' : title}
           </button>
-          <button
-            className={styles.switchMode}
-            type="button"
-            disabled={busy}
-            onClick={() => changeMode(!signup)}
-          >
-            {signup ? '로그인으로 돌아가기' : '회원가입'}
-          </button>
+          {!exampleAccount && (
+            <button
+              className={styles.switchMode}
+              type="button"
+              disabled={busy}
+              onClick={() => changeMode(!signup)}
+            >
+              {signup ? '로그인으로 돌아가기' : '회원가입'}
+            </button>
+          )}
         </form>
       </section>
     </main>

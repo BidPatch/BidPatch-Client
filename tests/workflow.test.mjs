@@ -29,6 +29,13 @@ test('routes preserve target item, tab and filter across refresh', () => {
   assert.deepEqual(parseRoute('#/not-a-page'), { page: 'home' })
 })
 
+test('달력 날짜를 URL에 보존하고 유효하지 않은 날짜는 오늘로 되돌린다', () => {
+  const target = { page: 'home', calendarDay: '2028-02-29' }
+  assert.deepEqual(parseRoute(hrefFor(target)), target)
+  for (const invalid of ['2026-02-29', '2026-13-01', '2026-12-01T00:00:00Z', 'not-a-date'])
+    assert.deepEqual(parseRoute('#/home?calendarDay=' + invalid), { page: 'home' })
+})
+
 test('each correction with a requirement links to an existing item', () => {
   assert.equal(new Set(initialNotices.map((n) => n.id)).size, initialNotices.length)
   for (const n of initialNotices) {
@@ -68,4 +75,13 @@ test('submission marks are independent from review, unknown revision is guarded'
   assert.equal(setSubmission(marked, 'PROOF', false).units[0].markedAt, null)
   const unknown = { ...system, revision: null }
   assert.equal(setSubmission(unknown, 'PROOF', true), unknown)
+})
+
+test('직접 등록은 번호만 미리 채우고 예전 결과 경로는 조회 전용으로 해석한다', () => {
+  const route = { page: 'notices', filter: 'import', noticeNumber: 'R26BK01503660' }
+  assert.deepEqual(parseRoute(hrefFor(route)), route)
+  assert.deepEqual(parseRoute(hrefFor({ ...route, importId: 'job' })), {
+    page: 'notices', filter: 'import', importId: 'job',
+  })
+  assert.equal(parseRoute('#/notices?noticeNumber=ignored').noticeNumber, undefined)
 })

@@ -7,6 +7,12 @@ export function parseRoute(hash: string): Route {
   const tab = params.get('tab')
   const id = params.get('id') ?? undefined
   const itemId = params.get('itemId') ?? undefined
+  if (page === 'home') {
+    const day = params.get('calendarDay')
+    if (day && /^[1-9]\d{3}-\d{2}-\d{2}$/.test(day) && Number.isFinite(Date.parse(day)) &&
+        new Date(day).toISOString().slice(0, 10) === day)
+      return { page, calendarDay: day }
+  }
   if (page === 'detail' && id) {
     return {
       page,
@@ -20,7 +26,10 @@ export function parseRoute(hash: string): Route {
   if (page === 'notices' || page === 'changes' || page === 'tasks' || page === 'documents') {
     const importId = params.get('importId')
     if (page === 'notices' && importId) return { page, filter: 'import', importId }
-    return { page, filter: params.get('filter') ?? undefined }
+    const filter = params.get('filter') ?? undefined
+    const noticeNumber = params.get('noticeNumber')
+    if (page === 'notices' && filter === 'import' && noticeNumber) return { page, filter, noticeNumber }
+    return { page, filter }
   }
   return { page: 'home' }
 }

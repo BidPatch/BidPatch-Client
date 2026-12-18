@@ -3,10 +3,12 @@ export interface User {
   name: string
   email: string
 }
-export interface Session {
-  user: User
+export interface AccessTokenResponse {
   accessToken: string
   expiresAt: string
+}
+export interface Session extends AccessTokenResponse {
+  user: User
 }
 export interface Page<T> {
   items: T[]
@@ -15,18 +17,30 @@ export interface Page<T> {
 export interface Failure {
   code?: string
   message?: string
+  detail?: string
   retryable?: boolean
 }
 export type Job = 'QUEUED' | 'RUNNING' | 'READY' | 'FAILED'
-export type ReviewStatus = Job | 'NO_UPLOADS' | 'WAITING_FOR_CHECKLIST'
+export type ReviewStatus = Job | 'NO_UPLOADS' | 'WAITING_FOR_CHECKLIST' | 'NOT_REQUESTED'
 export interface Candidate {
   noticeNumber: string
   officialRevision?: string
 }
+export type ImportOutcome = 'TRACKED' | 'ALREADY_TRACKED' | 'SKIPPED_ENDED' | 'UNVERIFIED' | 'FAILED'
+export interface ImportItem {
+  noticeNumber: string
+  observedRevision?: string | null
+  confirmedRevision?: string | null
+  collectedRevision?: string | null
+  officialRevision?: string | null
+  outcome: ImportOutcome
+  trackedNoticeId?: string | null
+  reasonCode?: string | null
+}
 export interface ImportResult {
   importId: string
-  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'FAILED'
-  items: { noticeNumber: string; outcome: string; trackedNoticeId?: string }[] | null
+  status: 'QUEUED' | 'RUNNING' | 'COMPLETED' | 'PARTIAL_FAILED' | 'FAILED'
+  items: ImportItem[] | null
   failure?: Failure | null
 }
 export interface Attachment {
@@ -44,8 +58,8 @@ export interface Version {
   noticeAgency?: string | null
   demandAgency?: string | null
   publishedAt?: string | null
-  collectedAt?: string | null
   sourceUrl?: string | null
+  collectedAt?: string | null
   attachments?: Attachment[]
 }
 export interface Tracked {
@@ -55,6 +69,7 @@ export interface Tracked {
   status: 'ACTIVE' | 'ENDED' | 'UNKNOWN'
   latestVersion: Version | null
   collectionStatus?: Job
+  collectionFailure?: Failure | null
 }
 export interface NoticeProof {
   noticeVersionId: string
@@ -97,11 +112,17 @@ export interface DocumentDto {
 }
 export interface ReviewItem {
   checklistItemId: string
-  status: 'SATISFIED' | 'NEEDS_UPDATE' | 'MISSING' | 'CHECK'
+  status: 'SATISFIED' | 'NEEDS_UPDATE' | 'MISSING' | 'NEEDS_CONFIRMATION' | 'CHECK'
   reason: string
-  nextAction: string
+  nextAction: string | null
   noticeEvidence: NoticeProof[]
   documentEvidence: FileProof[]
+}
+export interface StartReviewResponse {
+  reviewId: string
+  noticeVersionId: string
+  checklistId: string
+  status: Job
 }
 export interface ReviewRun {
   reviewId: string
@@ -131,7 +152,14 @@ export interface Comparison {
   comparisonStatus: Job
   changes:
     | {
-        category: 'REQUIREMENT' | 'DEADLINE' | 'ATTACHMENT' | 'GENERAL'
+        category:
+          | 'DOCUMENT'
+          | 'REQUIREMENT'
+          | 'ELIGIBILITY'
+          | 'DEADLINE'
+          | 'RESUBMISSION'
+          | 'GENERAL'
+          | 'ATTACHMENT'
         kind: string
         summary: string
         checklistItemIds: { before: string[]; after: string[] }

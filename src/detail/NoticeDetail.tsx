@@ -30,6 +30,7 @@ import {
 import type { Change, DetailProps, Doc, Evidence, Item, Status, Tab } from '../model'
 import { dateText, daysLeft } from '../data'
 import { currentDocs } from '../workflow'
+import { formatExcerpt } from './excerpt'
 import styles from './NoticeDetail.module.css'
 
 const statusInfo: Record<
@@ -98,6 +99,7 @@ const stateLabels: Record<string, string> = {
   FAILED: '실패',
   NO_UPLOADS: '서류 없음',
   WAITING_FOR_CHECKLIST: '체크리스트 대기 중',
+  NOT_REQUESTED: '검토 실행 전',
   REVIEWING: '재검토 중',
   COLLECTING: '수집 중',
 }
@@ -183,7 +185,7 @@ function EvidenceCard({
       </div>
       {evidence ? (
         <>
-          <blockquote>{evidence.excerpt}</blockquote>
+          <blockquote>{formatExcerpt(evidence.excerpt)}</blockquote>
           <button className={styles.evidenceFile} onClick={() => onOpen(evidence)}>
             <Paperclip size={13} aria-hidden="true" />
             <span>{evidence.file}</span>
@@ -250,7 +252,7 @@ function EvidenceDialog({
           <FileText size={14} aria-hidden="true" />
           {evidence.location}
         </span>
-        <blockquote>{evidence.excerpt}</blockquote>
+        <blockquote>{formatExcerpt(evidence.excerpt)}</blockquote>
         <p className={styles.muted}>최종 판단 전 해당 문서의 전체 내용도 함께 확인해 주세요.</p>
       </div>
       <div className={styles.dialogFooter}>
@@ -323,6 +325,8 @@ function Checklist({
                 <Check size={13} />
                 {unreviewed ? '일부 미검토' : '검토 완료'}
               </>
+            ) : notice.phase === 'NOT_REQUESTED' ? (
+              '검토 실행 전'
             ) : (
               '검토 결과 없음'
             )}
@@ -561,7 +565,11 @@ function Checklist({
               </div>
             </>
           ) : (
-            <p className={styles.smallNote}>서류 검토가 완료되면 요건별 충족 현황이 표시됩니다.</p>
+            <p className={styles.smallNote}>
+              {notice.phase === 'NOT_REQUESTED'
+                ? '업로드한 서류로 검토를 실행하면 요건별 충족 현황이 표시됩니다.'
+                : '서류 검토가 완료되면 요건별 충족 현황이 표시됩니다.'}
+            </p>
           )}
           <button
             className={styles.fullButton}
@@ -663,7 +671,9 @@ function Changes({
 }: Pick<DetailProps, 'notice' | 'route' | 'go'> & { openEvidence: (evidence: Evidence) => void }) {
   const [filter, setFilter] = useState<'all' | Change['category']>('all')
   const categories: Change['category'][] = ['요건 변경', '마감 변경', '첨부 변경']
-  if (notice.changes.some((change) => change.category === '일반 변경')) categories.push('일반 변경')
+  for (const extra of ['자격 변경', '재제출 안내', '일반 변경'] as const) {
+    if (notice.changes.some((change) => change.category === extra)) categories.push(extra)
+  }
   const compared = notice.comparisonStatus
     ? notice.comparisonStatus === 'READY'
     : notice.versionId
@@ -1071,7 +1081,9 @@ function Documents({
                 <p>
                   {target
                     ? '보완한 파일을 올리면 선택한 기존 서류를 교체합니다.'
-                    : '증빙을 추가하면 현재 공고의 요건으로 다시 검토해요.'}
+                    : live
+                      ? '필요한 증빙을 모두 올린 뒤 서류 검토를 실행하세요.'
+                      : '증빙을 추가하면 현재 공고의 요건으로 다시 검토해요.'}
                 </p>
               </div>
               <span className={styles.purpleIcon}>
@@ -1200,7 +1212,13 @@ function Documents({
                       setReplacesId(undefined)
                     }}
                   >
-                    {target ? '교체하고 재검토' : '추가하고 재검토'}
+                    {live
+                      ? target
+                        ? '서류 교체'
+                        : '서류 추가'
+                      : target
+                        ? '교체하고 재검토'
+                        : '추가하고 재검토'}
                     <ArrowRight size={14} />
                   </button>
                 </div>
@@ -1359,8 +1377,12 @@ function Documents({
             <li>
               <span>3</span>
               <div>
-                <strong>재검토 결과 확인</strong>
-                <p>결과가 갱신되면 보완된 요건을 확인해요.</p>
+                <strong>{live ? '서류 검토 실행 및 결과 확인' : '재검토 결과 확인'}</strong>
+                <p>
+                  {live
+                    ? '모든 서류를 올린 뒤 서류 검토를 실행해 결과를 확인해요.'
+                    : '결과가 갱신되면 보완된 요건을 확인해요.'}
+                </p>
               </div>
             </li>
           </ol>
@@ -1559,6 +1581,7 @@ function NoticeControls({ notice, attachment, selectVersion, untrack, busy }: De
   const [confirm, setConfirm] = useState(false)
   const { versionId, versions, history, reviewId, attachments } = notice
   const latest = versions?.[0]
+  const collectionIncomplete = !!notice.collectionStatus && notice.collectionStatus !== 'READY'
   return (
     <>
       <div className={styles.controls}>
@@ -1573,7 +1596,7 @@ function NoticeControls({ notice, attachment, selectVersion, untrack, busy }: De
               {versions.map((version) => (
                 <option value={version.id} key={version.id}>
                   V{version.versionNumber} · 차수 {version.officialRevision ?? '미확인'}
-                  {version.id === latest?.id ? ' (최신)' : ''}
+                  {version.id === latest?.id ? (collectionIncomplete ? ' (마지막 수집본)' : ' (최신)') : ''}
                 </option>
               ))}
             </select>
@@ -1679,6 +1702,9 @@ function DetailContent(props: DetailProps) {
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const remaining = daysLeft(notice.deadline, now)
   const documentCount = currentDocs(notice.documents).length
+  const collectionIncomplete = !!notice.collectionStatus && notice.collectionStatus !== 'READY'
+  const previousCollection = collectionIncomplete && !!notice.versionId
+  const reviewUnavailable = notice.phase === 'WAITING_FOR_CHECKLIST' && !notice.checklistStatus
   const pending =
     notice.phase === 'READY' || (!props.live && notice.phase === 'REVIEWING')
       ? notice.items.filter((item) => !item.unreviewed && item.status !== 'MET').length
@@ -1690,14 +1716,28 @@ function DetailContent(props: DetailProps) {
         change.itemId &&
         notice.items.some((item) => item.id === change.itemId && item.status !== 'MET'),
     ) ?? notice.changes[0]
+  const canStartReview =
+    Boolean(props.startReview) &&
+    !notice.historical &&
+    notice.checklistStatus === 'READY' &&
+    documentCount > 0 &&
+    (notice.phase === 'NOT_REQUESTED' || notice.phase === 'FAILED')
   const phaseContent =
     notice.phase === 'NO_UPLOADS'
       ? {
           title: '검토할 서류가 없어요',
-          text: '검토 서류 탭에서 증빙 파일을 추가하면 서류 검토가 시작됩니다.',
+          text: props.live
+            ? '검토 서류 탭에서 필요한 증빙을 모두 올린 뒤 서류 검토를 실행하세요.'
+            : '검토 서류 탭에서 증빙 파일을 추가하면 서류 검토가 시작됩니다.',
           icon: FilePlus2,
         }
-      : notice.phase === 'WAITING_FOR_CHECKLIST'
+      : notice.phase === 'NOT_REQUESTED'
+        ? {
+            title: '서류 검토를 시작할 수 있어요',
+            text: `현재 검토 서류 ${documentCount}건을 공고 요건과 대조해 검토할 수 있어요.`,
+            icon: FileCheck2,
+          }
+        : notice.phase === 'WAITING_FOR_CHECKLIST'
         ? {
             title: '체크리스트를 기다리고 있어요',
             text: '공고 요건이 준비되면 서류를 검토합니다.',
@@ -1713,8 +1753,10 @@ function DetailContent(props: DetailProps) {
               }
             : notice.phase === 'COLLECTING'
               ? {
-                  title: '공고와 첨부 문서를 수집하고 있어요',
-                  text: '수집이 끝나면 요건별 체크리스트를 만들어요. 아직 검토 결과가 확정되지 않았습니다.',
+                  title: notice.collectionStatus === 'QUEUED' ? '원본 수집 대기' : '공고와 첨부 문서를 수집하고 있어요',
+                  text: previousCollection
+                    ? '새 원본을 수집하고 있어요. 지금 보이는 공고 정보와 첨부 파일은 마지막 수집본이에요.'
+                    : '원본이 저장되면 공고명, 공식 차수, 기관, 마감일을 표시해요.',
                   icon: LoaderCircle,
                 }
               : notice.phase === 'REVIEWING'
@@ -1725,8 +1767,12 @@ function DetailContent(props: DetailProps) {
                   }
                 : notice.phase === 'FAILED'
                   ? {
-                      title: '검토 결과를 불러오지 못했어요',
-                      text: '현재 표시된 내용을 최신 결과로 판단하지 마세요. 잠시 후 공고를 다시 열어 확인해 주세요.',
+                      title: collectionIncomplete ? '원본 수집에 실패했어요' : '검토 결과를 불러오지 못했어요',
+                      text: collectionIncomplete
+                        ? (previousCollection
+                          ? '지금 보이는 공고 정보와 첨부 파일은 마지막 수집본이에요. 공고번호를 확인하고 원문 수집을 다시 요청할 수 있어요.'
+                          : '공고번호를 확인하고 원문 수집을 다시 요청할 수 있어요.')
+                        : '현재 표시된 내용을 최신 결과로 판단하지 마세요. 잠시 후 공고를 다시 열어 확인해 주세요.',
                       icon: CircleAlert,
                     }
                   : null
@@ -1771,10 +1817,12 @@ function DetailContent(props: DetailProps) {
             <span>
               공고번호 <strong>{notice.number}</strong>
             </span>
-            <span>
-              공식 차수 <strong>{notice.revision ?? '미확인'}</strong>
-            </span>
-            <span className={styles.versionTag}>내부 버전 V{notice.version}</span>
+            {notice.revision && (
+              <span>
+                {previousCollection ? '마지막 수집 차수' : '공식 차수'} <strong>{notice.revision}</strong>
+              </span>
+            )}
+            {notice.versionId && <span className={styles.versionTag}>내부 버전 V{notice.version}</span>}
             {notice.checklistStatus && <span>체크리스트 {stateLabels[notice.checklistStatus]}</span>}
           </div>
           <NoticeControls {...props} />
@@ -1782,7 +1830,7 @@ function DetailContent(props: DetailProps) {
         <div className={styles.deadlineBlock}>
           <span>
             <CalendarDays size={14} />
-            입찰 마감 <small>KST</small>
+            {previousCollection ? '마지막 수집본 마감' : '입찰 마감'} <small>KST</small>
           </span>
           <strong>{dateText(notice.deadline)}</strong>
           <span className={styles.deadlineBottom}>
@@ -1812,7 +1860,28 @@ function DetailContent(props: DetailProps) {
           <div>
             <strong>{phaseContent.title}</strong>
             <p>{phaseContent.text}</p>
+            {notice.collectionStatus === 'FAILED' && (
+              <button
+                type="button"
+                className={styles.textButton}
+                onClick={() => go({ page: 'notices', filter: 'import', noticeNumber: notice.number })}
+              >
+                이 번호로 공고 등록 열기
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </button>
+            )}
           </div>
+          {canStartReview && props.startReview && (
+            <button
+              type="button"
+              className={styles.primaryButton}
+              disabled={props.busy}
+              onClick={props.startReview}
+            >
+              <FileCheck2 size={15} aria-hidden="true" />
+              {notice.phase === 'FAILED' ? '서류 검토 다시 실행' : '서류 검토 실행'}
+            </button>
+          )}
         </div>
       )}
       {notice.failure && (
@@ -1905,10 +1974,10 @@ function DetailContent(props: DetailProps) {
           />
         )}
         {tab === 'documents' &&
-          (notice.version > 0 ? (
+          (notice.version > 0 && !collectionIncomplete && !reviewUnavailable ? (
             <Documents {...props} openEvidence={setEvidence} />
           ) : (
-            <EmptyState title="공고 수집 후 서류를 추가할 수 있어요">
+            <EmptyState title={reviewUnavailable ? '체크리스트를 준비하고 있어요' : '공고 수집 후 서류를 추가할 수 있어요'}>
               <p>공고 버전과 제출 요건을 확인한 뒤 다시 시도해 주세요.</p>
             </EmptyState>
           ))}

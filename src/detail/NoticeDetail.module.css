@@ -74,12 +74,12 @@
 .chevronOpen { transform: rotate(180deg); color: var(--purple, #7057de); }
 .itemDetail { padding: 0 16px 17px; }
 .mobileStatus { display: none; margin-bottom: 12px; }
-.evidencePair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.evidencePair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
 .evidence { padding: 14px; background: #f6f7fb; border: 1px solid #eaeaf1; border-radius: 9px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .evidenceLabel { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px; font-size: 12px; color: #707381; }
 .evidenceLabel > span:first-child { display: flex; align-items: center; gap: 5px; font-weight: 650; color: #727283; }
 .evidenceLabel > span:last-child:not(:first-child) { font-size: 12px; }
-.evidence blockquote { margin: 0; color: #585869; font-size: 13px; line-height: 1.85; overflow-wrap: anywhere; white-space: pre-wrap; }
+.evidence blockquote { margin: 0; color: #585869; font-size: 13px; line-height: 1.85; word-break: keep-all; overflow-wrap: break-word; white-space: pre-wrap; }
 .evidenceFile { display: flex; gap: 5px; align-items: center; font-size: 12px; color: #707381; margin-top: auto; padding-top: 2px; text-align: left; }
 .evidenceFile > span { min-width: 0; overflow-wrap: anywhere; }
 .evidenceFile:hover { color: var(--purple, #7057de); }
@@ -237,7 +237,7 @@
 .eyebrow { color: #7057de; font-size: 12px; }
 .dialogHead h2 { font-size: 18px; line-height: 1.6; font-weight: 650; margin-top: 5px; overflow-wrap: anywhere; }
 .dialogBody { padding: 23px 25px; }
-.dialogBody blockquote { background: #f8f4fb; border: 1px solid #eee5f6; border-left: 3px solid #c8b2e1; border-radius: 8px; margin: 15px 0; padding: 20px; line-height: 1.9; font-size: 15px; color: #7057de; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dialogBody blockquote { background: #f8f4fb; border: 1px solid #eee5f6; border-left: 3px solid #c8b2e1; border-radius: 8px; margin: 15px 0; padding: 20px; line-height: 1.9; font-size: 15px; color: #7057de; white-space: pre-wrap; word-break: keep-all; overflow-wrap: break-word; }
 .dialogBody p { font-size: 12px; line-height: 1.85; color: #707381; }
 .dialogFooter { padding: 15px 25px 21px; display: flex; justify-content: flex-end; }
 .srOnly, .srOnlyAction { position: absolute; width: 1px; height: 1px; overflow: hidden; padding: 0; margin: -1px; border: 0; clip: rect(0, 0, 0, 0); white-space: nowrap; }
@@ -363,7 +363,7 @@
 .requirement div { display: grid; grid-template-columns: 72px minmax(0,1fr); }
 .requirement dt { color: var(--muted); }
 .requirement dd { margin: 0; white-space: pre-line; }
-.evidenceGroup { display: grid; gap: 10px; min-width: 0; }
+.evidenceGroup { display: grid; gap: 10px; min-width: 0; align-content: start; }
 .linkGroup { display: flex; flex-wrap: wrap; gap: 0 14px; }
 .relatedChange { text-align: left; }
 .dialogFooter, .documentActions { gap: 8px; flex-wrap: wrap; }

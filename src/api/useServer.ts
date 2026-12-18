@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { clearRegistration } from './noticeRegistration'
+import { useNoticeRegistration } from './useNoticeRegistration'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Notice, Route } from '../model'
 import type { Session } from './types'
 import { ApiError, baseUrl, createClient, type Client } from './client'
-import { inProgress, loadNotice, summary } from './notices'
+import { inProgress, loadCurrentNotice, loadNotice, summary } from './notices'
 
 const message = (error: unknown) =>
   error instanceof ApiError ? error.message : '서버 응답을 확인하지 못했습니다.'
@@ -24,12 +26,28 @@ export function useServer(
 ) {
   const [lifetime] = useState(() => new AbortController())
   const [client] = useState(() =>
-    createClient(baseUrl, session?.accessToken, lifetime.signal, () => {
-      if (!lifetime.signal.aborted) {
-        lifetime.abort()
-        endSession('로그인이 만료되었습니다. 다시 로그인해 주세요.')
-      }
-    }),
+    createClient(
+      baseUrl,
+      session?.accessToken,
+      lifetime.signal,
+      () => {
+        if (!lifetime.signal.aborted) {
+          lifetime.abort()
+          endSession('로그인이 만료되었습니다. 다시 로그인해 주세요.')
+        }
+      },
+      session
+        ? async () => {
+            // Another tab may have replaced the refresh cookie with a different account.
+            const refreshed = await createClient(baseUrl, undefined, lifetime.signal).restoreSession()
+            if (refreshed.user.id !== session.user.id) {
+              clearRegistration()
+              throw new ApiError(401)
+            }
+            return refreshed.accessToken
+          }
+        : undefined,
+    ),
   )
   const [user, setUser] = useState(session?.user)
   const retired = useRef(new Map<string, Set<string>>())
@@ -44,6 +62,19 @@ export function useServer(
   const [busy, setBusy] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const lock = useRef(false)
+  // Coalesce requests arriving while a full reload or mutation owns the list.
+  const [reloadQueued, setReloadQueued] = useState(false)
+  const [listFailed, setListFailed] = useState(false)
+  const queueReload = useCallback(() => setReloadQueued(true), [])
+  const registration = useNoticeRegistration(
+    client, session?.user.id, lifetime.signal, route, queueReload, listFailed,
+  )
+  useEffect(() => {
+    if (reloadQueued && !busy && !refreshing && (notices || error)) {
+      setReloadQueued(false)
+      refresh((i) => i + 1)
+    }
+  }, [reloadQueued, busy, refreshing, notices, error])
   const [now, setNow] = useState(() => new Date().toISOString())
   const retry = () => {
     if (!lock.current) refresh((i) => i + 1)
@@ -57,24 +88,14 @@ export function useServer(
 
   useEffect(() => {
     if (!session) return
-    const tick = () => {
-      if (Date.parse(session.expiresAt) <= Date.now()) {
-        lifetime.abort()
-        endSession('로그인이 만료되었습니다. 다시 로그인해 주세요.')
-      } else setNow(new Date().toISOString())
-    }
+    const tick = () => setNow(new Date().toISOString())
     const clock = setInterval(tick, 30000)
-    const expiry = setTimeout(
-      tick,
-      Math.min(2147483647, Math.max(0, Date.parse(session.expiresAt) - Date.now())),
-    )
     window.addEventListener('focus', tick)
     return () => {
       clearInterval(clock)
-      clearTimeout(expiry)
       window.removeEventListener('focus', tick)
     }
-  }, [session, endSession, lifetime])
+  }, [session])
 
   useEffect(() => {
     if (!session) return
@@ -88,6 +109,7 @@ export function useServer(
         const me = await client.me()
         if (!active()) return
         if (me.user.id !== session?.user.id) {
+          clearRegistration()
           lifetime.abort()
           endSession('로그인 정보를 다시 확인해 주세요.')
           return
@@ -103,7 +125,7 @@ export function useServer(
             const index = next++
             const row = rows[index]
             try {
-              rows[index] = await loadNotice(client, row.id, excluded(row.id))
+              rows[index] = await loadCurrentNotice(client, row.id, excluded(row.id))
             } catch (err) {
               failed = true
               rows[index] = { ...row, phase: 'FAILED', failure: message(err) }
@@ -113,11 +135,15 @@ export function useServer(
         await Promise.all([worker(), worker()])
         if (!active()) return
         setNotices(rows)
+        setListFailed(false)
         setError(
           failed ? '일부 공고 정보를 불러오지 못했습니다. 집계에서 빠진 항목이 있을 수 있습니다.' : '',
         )
       } catch (err) {
-        if (active()) setError(message(err))
+        if (active()) {
+          setListFailed(true)
+          setError(message(err))
+        }
       } finally {
         if (active()) setRefreshing(false)
       }
@@ -138,10 +164,11 @@ export function useServer(
         if (cancelled) return
         if (!inProgress(n)) continue
         try {
-          next[index] = await loadNotice(client, n.id, excluded(n.id))
+          next[index] = await loadCurrentNotice(client, n.id, excluded(n.id))
         } catch (err) {
           next[index] = {
             ...n,
+            refreshFailed: true,
             phase: 'FAILED',
             failure: message(err),
             comparisonStatus: 'FAILED',
@@ -189,18 +216,19 @@ export function useServer(
     try {
       await action()
       if (remove) {
+        if (registration?.highlightId === target) registration.setInput('')
         setArchive(undefined)
         setNotices((rows) => rows?.filter((n) => n.id !== target))
       } else {
         try {
-          const fresh = await loadNotice(client, target, excluded(target))
+          const fresh = await loadCurrentNotice(client, target, excluded(target))
           setNotices((rows) => rows?.map((n) => (n.id === target ? fresh : n)))
         } catch (err) {
           setError('변경 내용을 저장했지만 최신 데이터를 가져오지 못했습니다. ' + message(err))
           setNotices((rows) =>
             rows?.map((n) =>
               n.id === target
-                ? { ...n, phase: 'FAILED', items: [], units: [], documents: [], failure: message(err) }
+                ? { ...n, refreshFailed: true, phase: 'FAILED', items: [], units: [], documents: [], failure: message(err) }
                 : n,
             ),
           )
@@ -218,11 +246,6 @@ export function useServer(
     }
   }
 
-  async function lookupImport(value: string) {
-    const result = await client.importResult(value)
-    if (result.status === 'COMPLETED') retry()
-    return result
-  }
   async function download(load: (client: Client) => Promise<Blob>, name: string) {
     try {
       const blob = await load(client)
@@ -232,15 +255,27 @@ export function useServer(
       setRepeat(undefined)
     }
   }
-  function logout() {
-    lifetime.abort()
-    // Invalidate the server token after immediately dropping the private view.
-    endSession('')
-    void createClient(baseUrl, session?.accessToken)
-      .logout()
-      .catch(() => {
-        // The token is memory-only and was already cleared locally.
-      })
+  async function logout() {
+    if (lock.current) return
+    lock.current = true
+    setBusy(true)
+    try {
+      await client.logout()
+      clearRegistration()
+      lifetime.abort()
+      endSession('')
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearRegistration()
+        lifetime.abort()
+        endSession('')
+      } else {
+        setMutationError(message(err))
+      }
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
   }
 
   const selected = key ? (archive?.key === key ? archive.data : undefined) : current
@@ -253,7 +288,7 @@ export function useServer(
     now,
     busy: busy || refreshing,
     logout,
-    lookupImport,
+    registration,
     retry,
     pending: !notices ? !error : !!key && !selected && !archiveError,
     error: archiveError || error,

@@ -136,3 +136,521 @@ test('no latest version does not trigger nonexistent dependent resources', async
   assert.equal(row.phase, 'COLLECTING')
   assert.equal(row.revision, null)
 })
+
+test('an uncollected notice displays the notice number and raw collection state', async () => {
+  const client = {
+    detail: async () => ({
+      trackedNoticeId: 'tr',
+      noticeNumber: 'R1',
+      status: 'ACTIVE',
+      latestVersion: null,
+      collectionStatus: 'QUEUED',
+    }),
+  }
+  const row = await loadNotice(client, 'tr', new Set())
+  assert.equal(row.phase, 'COLLECTING')
+  assert.equal(row.collectionStatus, 'QUEUED')
+  assert.equal(row.title, 'R1')
+  assert.equal(row.agency, '기관 미확인')
+  assert.equal(row.revision, null)
+  assert.equal(row.deadline, null)
+  assert.equal(row.versionId, undefined)
+  assert.equal(row.version, 0)
+  await assert.rejects(loadNotice(client, 'tr', new Set(), 'unavailable'), (e) => e.status === 404)
+})
+
+const collectedVersion = {
+  id: 'nv2', versionNumber: 2, officialRevision: '003', title: '수집한 공고',
+  noticeAgency: '조달청', bidDeadlineAt: '2026-12-25T01:00:00Z',
+  attachments: [{ id: 'a2', fileName: '제안요청서.pdf', sourceUrl: 'https://www.g2b.go.kr/attachment' }],
+}
+const oldVersion = { id: 'nv1', versionNumber: 1, officialRevision: '002', title: '이전 공고' }
+
+test('last collected notice and attachments stay visible while a new collection runs or fails', async () => {
+  for (const collectionStatus of ['QUEUED', 'RUNNING', 'FAILED']) {
+    const row = await loadNotice({
+      detail: async () => ({
+        trackedNoticeId: 'tr', noticeNumber: 'R1', latestVersion: oldVersion, collectionStatus,
+        collectionFailure: collectionStatus === 'FAILED' ? { detail: '첨부를 받지 못했습니다.' } : null,
+      }),
+    }, 'tr', new Set())
+    assert.equal(row.title, oldVersion.title)
+    assert.equal(row.revision, '002')
+    assert.equal(row.collectionStatus, collectionStatus)
+    assert.equal(row.phase, collectionStatus === 'FAILED' ? 'FAILED' : 'COLLECTING')
+    assert.deepEqual(row.items, [])
+    if (collectionStatus === 'FAILED') assert.equal(row.failure, '첨부를 받지 못했습니다.')
+  }
+  const withAttachments = await loadNotice({
+    detail: async () => ({
+      trackedNoticeId: 'tr', noticeNumber: 'R1', latestVersion: collectedVersion, collectionStatus: 'RUNNING',
+    }),
+  }, 'tr', new Set())
+  assert.deepEqual(withAttachments.attachments, collectedVersion.attachments)
+})
+
+test('collection-only server shows saved data without implying analysis or ignoring access errors', async () => {
+  const base = {
+    detail: async () => ({
+      trackedNoticeId: 'tr', noticeNumber: 'R1', latestVersion: collectedVersion, collectionStatus: 'READY',
+    }),
+    versions: async () => [collectedVersion, oldVersion],
+  }
+  const row = await loadNotice({
+    ...base,
+    checklist: async () => { throw new ApiError(404) },
+  }, 'tr', new Set())
+  assert.equal(row.phase, 'WAITING_FOR_CHECKLIST')
+  assert.equal(row.revision, '003')
+  assert.equal(row.collectionStatus, 'READY')
+  assert.equal(row.previousRevision, '002')
+  assert.deepEqual(row.attachments, collectedVersion.attachments)
+  assert.deepEqual(row.versions, [collectedVersion, oldVersion])
+  assert.deepEqual(row.items, [])
+  for (const status of [0, 401, 403, 502]) {
+    await assert.rejects(loadNotice({
+      ...base, checklist: async () => { throw new ApiError(status) },
+    }, 'tr', new Set()), (e) => e.status === status)
+  }
+  const withDocsBeforeChecklist = await loadNotice({
+    ...base,
+    checklist: async () => { throw new ApiError(404) },
+    documents: async () => [{
+      id: 'd1', fileName: '사전업로드.pdf', mediaType: 'application/pdf', sizeBytes: 512,
+      uploadedAt: '2026-12-16T09:00:00Z', replacesDocumentId: null, isCurrent: true,
+    }],
+  }, 'tr', new Set())
+  assert.equal(withDocsBeforeChecklist.phase, 'WAITING_FOR_CHECKLIST')
+  assert.equal(withDocsBeforeChecklist.documents.length, 1)
+  assert.equal(withDocsBeforeChecklist.documents[0].current, true)
+})
+
+test('checklist-enabled server degrades cleanly when review, changes and submission APIs return 404', async () => {
+  const uploadedDoc = {
+    id: 'doc-1',
+    fileName: '기술제안서.pdf',
+    mediaType: 'application/pdf',
+    sizeBytes: 2048,
+    uploadedAt: '2026-12-16T10:00:00Z',
+    replacesDocumentId: null,
+    isCurrent: true,
+  }
+  const base = {
+    detail: async () => ({
+      trackedNoticeId: 'tr',
+      noticeNumber: 'R1',
+      status: 'ACTIVE',
+      latestVersion: collectedVersion,
+      collectionStatus: 'READY',
+    }),
+    versions: async () => [collectedVersion, oldVersion],
+    documents: async () => [uploadedDoc],
+    review: async () => { throw new ApiError(404) },
+    changes: async () => { throw new ApiError(404) },
+    submissions: async () => { throw new ApiError(404) },
+  }
+
+  const readyRow = await loadNotice({
+    ...base,
+    checklist: async () => ({
+      noticeVersionId: 'nv2',
+      status: 'READY',
+      checklist: {
+        id: 'cl-1',
+        noticeVersionId: 'nv2',
+        items: [{
+          id: 'item-1',
+          previousItemId: null,
+          title: '제안서 전자제출',
+          applicability: '전체 입찰자',
+          requiredDocuments: ['기술제안서'],
+          criteria: 'PDF 300MB 이하',
+          dueAt: '2026-12-25T01:00:00Z',
+          submissionMethod: '나라장터',
+          evidence: [{
+            noticeVersionId: 'nv2',
+            attachmentId: 'a2',
+            location: '표 1 2행',
+            excerpt: '제안서는 마감 전까지 제출한다.',
+          }],
+        }],
+      },
+      failure: null,
+    }),
+  }, 'tr', new Set())
+  assert.equal(readyRow.phase, 'NO_UPLOADS')
+  assert.equal(readyRow.checklistStatus, 'READY')
+  assert.equal(inProgress(readyRow), false)
+  assert.equal(readyRow.items.length, 1)
+  assert.equal(readyRow.items[0].title, '제안서 전자제출')
+  assert.equal(readyRow.items[0].unreviewed, true)
+  assert.equal(readyRow.items[0].noticeEvidence.file, '제안요청서.pdf')
+  assert.equal(readyRow.documents.length, 1)
+  assert.equal(readyRow.documents[0].current, true)
+  assert.deepEqual(readyRow.changes, [])
+  assert.deepEqual(readyRow.units, [])
+
+  const runningRow = await loadNotice({
+    ...base,
+    checklist: async () => ({
+      noticeVersionId: 'nv2',
+      status: 'RUNNING',
+      checklist: null,
+      failure: null,
+    }),
+  }, 'tr', new Set())
+  assert.equal(runningRow.phase, 'WAITING_FOR_CHECKLIST')
+  assert.equal(runningRow.checklistStatus, 'RUNNING')
+  assert.equal(inProgress(runningRow), true)
+
+  const failedRow = await loadNotice({
+    ...base,
+    checklist: async () => ({
+      noticeVersionId: 'nv2',
+      status: 'FAILED',
+      checklist: null,
+      failure: { code: 'ANALYSIS_FAILED', detail: '원문 파싱에 실패했습니다.', retryable: false },
+    }),
+  }, 'tr', new Set())
+  assert.equal(failedRow.phase, 'FAILED')
+  assert.equal(failedRow.checklistStatus, 'FAILED')
+  assert.equal(failedRow.failure, '원문 파싱에 실패했습니다.')
+  assert.equal(inProgress(failedRow), false)
+
+  // Explicit reviewId still propagates 404, and non-404 errors are never swallowed.
+  const readyClient = {
+    ...base,
+    checklist: async () => ({
+      noticeVersionId: 'nv2',
+      status: 'READY',
+      checklist: { id: 'cl-1', noticeVersionId: 'nv2', items: [] },
+      failure: null,
+    }),
+  }
+  await assert.rejects(
+    loadNotice(readyClient, 'tr', new Set(), 'nv2', 'missing-review'),
+    (e) => e.status === 404,
+  )
+  for (const status of [0, 401, 403, 502]) {
+    await assert.rejects(
+      loadNotice({ ...readyClient, review: async () => { throw new ApiError(status) } }, 'tr', new Set()),
+      (e) => e.status === status,
+    )
+    await assert.rejects(
+      loadNotice({ ...readyClient, changes: async () => { throw new ApiError(status) } }, 'tr', new Set()),
+      (e) => e.status === status,
+    )
+    await assert.rejects(
+      loadNotice({ ...readyClient, submissions: async () => { throw new ApiError(status) } }, 'tr', new Set()),
+      (e) => e.status === status,
+    )
+  }
+})
+
+test('web auth sends X-BidPatch-Client header and credentials only for cookie endpoints', async (t) => {
+  const calls = []
+  const expiresAt = new Date(Date.now() + 600000).toISOString()
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({
+      url,
+      method: init.method ?? 'GET',
+      credentials: init.credentials,
+      clientHeader: init.headers.get('X-BidPatch-Client'),
+      auth: init.headers.get('Authorization'),
+      body: init.body,
+    })
+    if (url.endsWith('/auth/login')) {
+      return Response.json({ accessToken: 'access-1', expiresAt })
+    }
+    if (url.endsWith('/auth/refresh')) {
+      return Response.json({ accessToken: 'access-2', expiresAt })
+    }
+    if (url.endsWith('/users/me')) {
+      return Response.json({ user: { id: '1', name: '김민지', email: 'minji@example.com' } })
+    }
+    if (url.endsWith('/auth/logout')) {
+      return new Response(null, { status: 204 })
+    }
+    throw new Error('Unexpected URL: ' + url)
+  })
+
+  const anon = createClient('/api/v1')
+  const session = await anon.login('minji@example.com', 'password123')
+  assert.equal(session.accessToken, 'access-1')
+  assert.equal(session.user.id, '1')
+  assert.equal('refreshToken' in session, false)
+
+  const restored = await anon.restoreSession()
+  assert.equal(restored.accessToken, 'access-2')
+  assert.equal(restored.user.email, 'minji@example.com')
+
+  await createClient('/api/v1', restored.accessToken).logout()
+
+  assert.deepEqual(
+    calls.map(({ url, credentials, clientHeader, auth, body }) => ({
+      url,
+      credentials,
+      clientHeader,
+      auth,
+      hasBody: body !== undefined,
+    })),
+    [
+      {
+        url: '/api/v1/auth/login',
+        credentials: 'include',
+        clientHeader: 'web',
+        auth: null,
+        hasBody: true,
+      },
+      {
+        url: '/api/v1/users/me',
+        credentials: 'omit',
+        clientHeader: null,
+        auth: 'Bearer access-1',
+        hasBody: false,
+      },
+      {
+        url: '/api/v1/auth/refresh',
+        credentials: 'include',
+        clientHeader: 'web',
+        auth: null,
+        hasBody: false,
+      },
+      {
+        url: '/api/v1/users/me',
+        credentials: 'omit',
+        clientHeader: null,
+        auth: 'Bearer access-2',
+        hasBody: false,
+      },
+      {
+        url: '/api/v1/auth/logout',
+        credentials: 'include',
+        clientHeader: 'web',
+        auth: 'Bearer access-2',
+        hasBody: false,
+      },
+    ],
+  )
+})
+
+test('공고번호 단독 등록과 인증 갱신 이후 같은 본문과 키로 재개하는 요청', async (t) => {
+  const calls = []
+  const number = 'R26BK01503660'
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.method || 'GET', init.headers.get('Idempotency-Key'), init.body])
+    if (calls.length === 1) return Response.json({ code: 'AUTH_REQUIRED' }, { status: 401 })
+    assert.equal(init.headers.get('Authorization'), 'Bearer renewed')
+    return Response.json({ importId: '42', status: 'COMPLETED' }, { status: calls.length === 2 ? 202 : 200 })
+  })
+  const client = createClient('/api/v1', 'old', undefined, undefined, async () => 'renewed')
+  const receipt = await client.importNotices([{ noticeNumber: number }], 'key')
+  await client.importResult(receipt.importId)
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls[0], ['/api/v1/tracked-notice-imports', 'POST', 'key', JSON.stringify({ candidates: [{ noticeNumber: number }] })])
+  assert.deepEqual(calls[1], calls[0])
+  assert.deepEqual(calls[2], ['/api/v1/tracked-notice-imports/42', 'GET', null, undefined])
+})
+
+test('서류 검토 실행 API와 NOT_REQUESTED·NEEDS_CONFIRMATION·null nextAction 응답을 처리한다', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([url, init.method || 'GET'])
+    return Response.json(
+      { reviewId: 'rev-9', noticeVersionId: 'nv2', checklistId: 'cl-1', status: 'QUEUED' },
+      { status: 202 },
+    )
+  })
+  const client = createClient('/api/v1', 'tok')
+  const started = await client.startReview('tr')
+  assert.deepEqual(calls, [['/api/v1/tracked-notices/tr/review-results', 'POST']])
+  assert.equal(started.reviewId, 'rev-9')
+  assert.equal(started.status, 'QUEUED')
+
+  assert.equal(inProgress({ phase: 'NOT_REQUESTED' }), false)
+
+  const check = {
+    status: 'READY',
+    noticeVersionId: 'nv2',
+    checklist: {
+      id: 'cl-1',
+      noticeVersionId: 'nv2',
+      items: [
+        { id: 'i1', title: '사업자등록증', evidence: [] },
+        { id: 'i2', title: '공동수급협정서', evidence: [] },
+      ],
+    },
+  }
+  const merged = mergeItems(
+    check,
+    {
+      noticeVersionId: 'nv2',
+      status: 'READY',
+      history: [],
+      nextCursor: null,
+      failure: null,
+      result: {
+        id: 'rev-9',
+        noticeVersionId: 'nv2',
+        checklistId: 'cl-1',
+        documentIds: ['doc-1'],
+        completedAt: '2026-12-17T06:00:00Z',
+        items: [
+          {
+            checklistItemId: 'i1',
+            status: 'SATISFIED',
+            reason: '확인됨',
+            nextAction: null,
+            noticeEvidence: [],
+            documentEvidence: [{ documentId: 'doc-1', location: '1쪽', excerpt: '사업자등록증' }],
+          },
+          {
+            checklistItemId: 'i2',
+            status: 'NEEDS_CONFIRMATION',
+            reason: '단독 참여 여부 확인 필요',
+            nextAction: null,
+            noticeEvidence: [],
+            documentEvidence: [],
+          },
+        ],
+      },
+    },
+    [{ id: 'doc-1', name: '증빙.pdf', uploadedAt: '2026-12-17T05:00:00Z', size: 100 }],
+    (p) => p,
+  )
+  assert.equal(merged[0].status, 'MET')
+  assert.equal(merged[0].nextAction, '별도 보완 조치가 필요하지 않습니다.')
+  assert.equal(merged[1].status, 'CHECK')
+  assert.equal(merged[1].nextAction, '제출 요건 확인')
+
+  const notRequestedRow = await loadNotice(
+    {
+      detail: async () => ({
+        trackedNoticeId: 'tr',
+        noticeNumber: 'R1',
+        status: 'ACTIVE',
+        latestVersion: collectedVersion,
+        collectionStatus: 'READY',
+      }),
+      versions: async () => [collectedVersion],
+      checklist: async () => check,
+      documents: async () => [
+        {
+          id: 'doc-1',
+          fileName: '증빙.pdf',
+          mediaType: 'application/pdf',
+          sizeBytes: 100,
+          uploadedAt: '2026-12-17T05:00:00Z',
+          replacesDocumentId: null,
+          isCurrent: true,
+        },
+      ],
+      review: async () => ({
+        noticeVersionId: 'nv2',
+        status: 'NOT_REQUESTED',
+        result: null,
+        history: [],
+        nextCursor: null,
+        failure: null,
+      }),
+      changes: async () => [],
+      submissions: async () => ({
+        noticeVersionId: 'nv2',
+        officialRevision: '003',
+        checklistStatus: 'READY',
+        items: [],
+      }),
+    },
+    'tr',
+    new Set(),
+  )
+  assert.equal(notRequestedRow.phase, 'NOT_REQUESTED')
+  assert.equal(inProgress(notRequestedRow), false)
+  assert.equal(notRequestedRow.documents[0].current, true)
+  assert.equal(notRequestedRow.items[0].unreviewed, true)
+})
+
+test('loadNotice maps all 6 server revision change categories accurately', async () => {
+  const v1 = {
+    id: 'nv1',
+    versionNumber: 1,
+    officialRevision: '000',
+    title: '공고 V1',
+    noticeAgency: '조달청',
+    bidDeadlineAt: '2026-12-20T09:00:00Z',
+    attachments: [],
+  }
+  const v2 = {
+    ...v1,
+    id: 'nv2',
+    versionNumber: 2,
+    officialRevision: '001',
+    title: '공고 V2',
+  }
+  const categoriesToVerify = [
+    ['DOCUMENT', '첨부 변경'],
+    ['REQUIREMENT', '요건 변경'],
+    ['ELIGIBILITY', '자격 변경'],
+    ['DEADLINE', '마감 변경'],
+    ['RESUBMISSION', '재제출 안내'],
+    ['GENERAL', '일반 변경'],
+    ['ATTACHMENT', '첨부 변경'],
+  ]
+  const loaded = await loadNotice(
+    {
+      detail: async () => ({
+        trackedNoticeId: 'tr',
+        noticeNumber: 'R1',
+        status: 'ACTIVE',
+        latestVersion: v2,
+        collectionStatus: 'READY',
+      }),
+      versions: async () => [v2, v1],
+      checklist: async () => ({
+        noticeVersionId: 'nv2',
+        status: 'READY',
+        checklist: { id: 'cl-2', noticeVersionId: 'nv2', items: [] },
+        failure: null,
+      }),
+      documents: async () => [],
+      review: async () => ({
+        noticeVersionId: 'nv2',
+        status: 'NO_UPLOADS',
+        result: null,
+        history: [],
+        nextCursor: null,
+        failure: null,
+      }),
+      changes: async () => [
+        {
+          changeId: 'chg-1',
+          fromVersionId: 'nv1',
+          toVersionId: 'nv2',
+          detectedAt: '2026-12-18T05:00:00Z',
+          comparisonStatus: 'READY',
+          changes: categoriesToVerify.map(([category]) => ({
+            category,
+            kind: 'UPDATED',
+            summary: `${category} 변경`,
+            checklistItemIds: { before: [], after: [] },
+            beforeEvidence: [],
+            afterEvidence: [],
+          })),
+          failure: null,
+        },
+      ],
+      submissions: async () => ({
+        noticeVersionId: 'nv2',
+        officialRevision: '001',
+        checklistStatus: 'READY',
+        items: [],
+      }),
+    },
+    'tr',
+    new Set(),
+  )
+  assert.deepEqual(
+    loaded.changes.map((c) => c.category),
+    categoriesToVerify.map(([, expected]) => expected),
+  )
+})

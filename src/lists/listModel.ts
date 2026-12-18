@@ -1,6 +1,6 @@
 import type { Change, Doc, Item, Notice } from '../model'
-import { currentDocs } from '../workflow'
-import { daysLeft } from '../data'
+import { currentDocs } from '../workflow.ts'
+import { daysLeft } from '../data.ts'
 
 export type ListPage = 'notices' | 'changes' | 'tasks' | 'documents'
 export type Tone = 'purple' | 'orange' | 'blue' | 'green' | 'muted' | 'red'
@@ -95,7 +95,9 @@ export function needsAttention(notice: Notice): boolean {
     notice.status === 'UNKNOWN' ||
     notice.phase === 'FAILED' ||
     (notice.status === 'ACTIVE' &&
-      (notice.phase === 'NO_UPLOADS' || (notice.phase === 'READY' && notice.items.some(pending))))
+      (notice.phase === 'NO_UPLOADS' ||
+        notice.phase === 'NOT_REQUESTED' ||
+        (notice.phase === 'READY' && notice.items.some(pending))))
   )
 }
 
@@ -123,8 +125,12 @@ export function noticeState(notice: Notice): { text: string; tone: Tone } {
 }
 
 export function phaseText(notice: Notice): string {
+  if (notice.collectionStatus === 'QUEUED') return '원본 수집 대기'
+  if (notice.collectionStatus === 'RUNNING') return '원본 수집 중'
+  if (notice.collectionStatus === 'FAILED') return '원본 수집 실패 · 상세에서 확인'
   if (notice.phase === 'NO_UPLOADS') return '검토 서류 없음'
   if (notice.phase === 'WAITING_FOR_CHECKLIST') return '체크리스트 준비 중'
+  if (notice.phase === 'NOT_REQUESTED') return '서류 검토 실행 전'
   if (notice.phase === 'QUEUED') return '검토 대기 중'
   if (notice.phase === 'RUNNING') return '검토 중'
   if (notice.phase === 'COLLECTING') return '공고 수집 중'

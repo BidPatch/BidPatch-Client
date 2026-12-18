@@ -1,4 +1,5 @@
 import type {
+  AccessTokenResponse,
   Candidate,
   Checklist,
   Comparison,
@@ -7,6 +8,7 @@ import type {
   Page,
   Review,
   Session,
+  StartReviewResponse,
   Submission,
   Submissions,
   Tracked,
@@ -17,9 +19,17 @@ import type {
 export const baseUrl = import.meta.env?.VITE_API_BASE_URL?.trim().replace(/\/+$/, '') ?? ''
 export const live = Boolean(baseUrl)
 
+function checkAccessToken<T extends AccessTokenResponse>(response: T): T {
+  if (!response?.accessToken || !(Date.parse(response.expiresAt) > Date.now())) {
+    throw new ApiError(502)
+  }
+  return response
+}
+
 const errors: Record<string, string> = {
   DOCUMENT_NOT_CURRENT: '이미 보완되었거나 삭제된 서류입니다. 최신 파일을 확인해 주세요.',
-  CHECKLIST_NOT_READY: '체크리스트가 준비된 후에 표시할 수 있습니다.',
+  CHECKLIST_NOT_READY: '체크리스트가 준비된 후에 실행할 수 있습니다.',
+  NO_UPLOADED_DOCUMENTS: '검토할 서류가 없습니다. 먼저 서류를 업로드해 주세요.',
   OFFICIAL_REVISION_REQUIRED: '공식 차수가 확인되지 않았습니다.',
   RESOURCE_NOT_FOUND: '항목이 삭제되었거나 접근할 수 없습니다.',
   EMAIL_ALREADY_EXISTS: '이미 가입된 이메일입니다.',
@@ -80,31 +90,68 @@ export async function collect<T>(load: (cursor?: string) => Promise<Page<T>>) {
   return result
 }
 
-// A client belongs to one session. Never replace its token while requests are in flight.
-export function createClient(base: string, token?: string, signal?: AbortSignal, expire?: () => void) {
-  async function request<T>(route: string, init: RequestInit = {}, binary = false): Promise<T> {
+// An authenticated client can refresh its credentials for the same account.
+export function createClient(
+  base: string,
+  token?: string,
+  signal?: AbortSignal,
+  expire?: () => void,
+  renew?: () => Promise<string>,
+) {
+  let activeToken = token
+  let renewal: Promise<string> | undefined
+
+  async function request<T>(
+    route: string,
+    init: RequestInit = {},
+    binary = false,
+    webAuth = false,
+    retried = false,
+  ): Promise<T> {
     if (!base) throw new ApiError(0)
     const headers = new Headers(init.headers)
     headers.set('Accept', binary ? '*/*' : 'application/json')
-    if (token) headers.set('Authorization', 'Bearer ' + token)
+    if (webAuth) headers.set('X-BidPatch-Client', 'web')
+    const requestToken = activeToken
+    if (requestToken) headers.set('Authorization', 'Bearer ' + requestToken)
     if (typeof init.body === 'string') headers.set('Content-Type', 'application/json')
     const timeout = AbortSignal.timeout(binary || init.body instanceof FormData ? 90000 : 20000)
-    const options = { ...init, headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout }
+    const signals = [timeout]
+    if (signal) signals.push(signal)
+    if (init.signal) signals.push(init.signal)
+    const options = { ...init, headers, signal: AbortSignal.any(signals) }
     let response: Response
     try {
       response = await fetch(base + route, {
         ...options,
         cache: 'no-store',
-        credentials: 'omit',
+        credentials: webAuth ? 'include' : 'omit',
         redirect: 'error',
       })
     } catch {
       throw new ApiError(0)
     }
     if (!response.ok) {
-      if (response.status === 401 && token) expire?.()
       const body = await response.json().catch(() => null)
-      throw new ApiError(response.status, body?.error?.code ?? body?.code, !token)
+      const code = body?.error?.code ?? body?.code
+      if (response.status === 401 && requestToken && !signal?.aborted) {
+        if (renew && code === 'AUTH_REQUIRED' && !retried) {
+          try {
+            if (requestToken === activeToken) {
+              renewal ??= renew().finally(() => {
+                renewal = undefined
+              })
+              activeToken = await renewal
+            }
+            return request<T>(route, init, binary, webAuth, true)
+          } catch (error) {
+            if (error instanceof ApiError && error.status === 401) expire?.()
+            throw error
+          }
+        }
+        expire?.()
+      }
+      throw new ApiError(response.status, code, route === '/auth/login')
     }
     if (response.status === 204) return undefined as T
     if (binary) {
@@ -120,20 +167,35 @@ export function createClient(base: string, token?: string, signal?: AbortSignal,
   return {
     signup: (name: string, email: string, password: string) =>
       request<{ user: User }>('/auth/signup', json({ name, email, password })),
-    login: async (email: string, password: string) => {
-      const session = await request<Session>('/auth/login', json({ email, password }))
-      if (!session?.user?.id || !session.accessToken || !(Date.parse(session.expiresAt) > Date.now()))
-        throw new ApiError(502)
-      return session
+    login: async (email: string, password: string): Promise<Session> => {
+      const tokens = checkAccessToken(
+        await request<AccessTokenResponse>('/auth/login', json({ email, password }), false, true),
+      )
+      const { user } = await createClient(base, tokens.accessToken, signal).me()
+      if (!user?.id) throw new ApiError(502)
+      return { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt, user }
+    },
+    refresh: () =>
+      request<AccessTokenResponse>('/auth/refresh', { method: 'POST' }, false, true).then(
+        checkAccessToken,
+      ),
+    restoreSession: async (): Promise<Session> => {
+      const tokens = checkAccessToken(
+        await request<AccessTokenResponse>('/auth/refresh', { method: 'POST' }, false, true),
+      )
+      const { user } = await createClient(base, tokens.accessToken, signal).me()
+      if (!user?.id) throw new ApiError(502)
+      return { accessToken: tokens.accessToken, expiresAt: tokens.expiresAt, user }
     },
     me: () => request<{ user: User }>('/users/me'),
-    logout: () => request<void>('/auth/logout', { method: 'POST' }),
+    logout: () => request<void>('/auth/logout', { method: 'POST' }, false, true),
     importNotices: (candidates: Candidate[], key: string) =>
       request<Pick<ImportResult, 'importId' | 'status'>>('/tracked-notice-imports', {
         ...json({ candidates }),
         headers: { 'Idempotency-Key': key },
       }),
-    importResult: (id: string) => request<ImportResult>('/tracked-notice-imports/' + segment(id)),
+    importResult: (id: string, pollSignal?: AbortSignal) =>
+      request<ImportResult>('/tracked-notice-imports/' + segment(id), { signal: pollSignal }),
     notices: (status?: Tracked['status']) =>
       collect((cursor) => request<Page<Tracked>>('/tracked-notices' + query({ status, cursor }))),
     detail: (id: string) => request<Tracked>(path(id)),
@@ -164,6 +226,8 @@ export function createClient(base: string, token?: string, signal?: AbortSignal,
         {},
         true,
       ),
+    startReview: (id: string) =>
+      request<StartReviewResponse>(path(id) + '/review-results', { method: 'POST' }),
     review: async (id: string, noticeVersionId: string, reviewId?: string) => {
       const load = (cursor?: string) =>
         request<Review>(path(id) + '/review-results' + query({ noticeVersionId, reviewId, cursor }))

@@ -1,12 +1,15 @@
-import type { ImportResult, Requirement, ReviewRun, Version, Attachment } from './api/types.ts'
+import type { NoticeRegistration } from './api/useNoticeRegistration'
+import type { Attachment, Comparison, Job, Requirement, ReviewRun, Version } from './api/types.ts'
 export type Page = 'home' | 'notices' | 'changes' | 'tasks' | 'documents' | 'detail'
 export type Tab = 'checklist' | 'changes' | 'documents' | 'submission'
 export interface Route {
   page: Page
+  calendarDay?: string
   id?: string
   tab?: Tab
   itemId?: string
   importId?: string
+  noticeNumber?: string
   versionId?: string
   reviewId?: string
   filter?: string
@@ -20,6 +23,7 @@ export type Phase =
   | 'FAILED'
   | 'NO_UPLOADS'
   | 'WAITING_FOR_CHECKLIST'
+  | 'NOT_REQUESTED'
   | 'QUEUED'
   | 'RUNNING'
 export interface Evidence {
@@ -45,7 +49,8 @@ export interface Item {
 }
 export interface Change {
   id: string
-  category: '요건 변경' | '마감 변경' | '첨부 변경' | '일반 변경'
+  changeId?: string
+  category: '요건 변경' | '자격 변경' | '마감 변경' | '첨부 변경' | '재제출 안내' | '일반 변경'
   summary: string
   beforeList?: Evidence[]
   afterList?: Evidence[]
@@ -86,9 +91,15 @@ export interface Notice {
   versionId?: string
   versions?: Version[]
   reviewDocumentIds?: string[]
+  reviewResultId?: string
+  reviewCompletedAt?: string
+  comparisons?: Pick<Comparison, 'changeId' | 'fromVersionId' | 'toVersionId' | 'detectedAt' | 'comparisonStatus'>[]
+  unavailable?: string[]
+  refreshFailed?: boolean
   history?: ReviewRun[]
   reviewId?: string
   historical?: boolean
+  collectionStatus?: Job
   checklistStatus?: string
   comparisonStatus?: string
   sourceUrl?: string | null
@@ -103,7 +114,7 @@ export interface Notice {
 }
 export interface ViewProps {
   live?: boolean
-  lookupImport?: (id: string) => Promise<ImportResult>
+  registration?: NoticeRegistration
   notices: Notice[]
   go: Go
   route: Route
@@ -118,5 +129,6 @@ export interface DetailProps extends ViewProps {
   selectVersion?: (id: string, reviewId?: string) => void
   upload: (file: File, replacesDocumentId?: string) => void
   remove: (documentId: string) => void
+  startReview?: () => void
   mark: (unitCode: string, submitted: boolean) => void
 }

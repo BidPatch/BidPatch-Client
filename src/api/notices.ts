@@ -4,6 +4,7 @@ import type {
   Checklist,
   Comparison,
   DocumentDto,
+  Failure,
   NoticeProof,
   Review,
   Submissions,
@@ -13,8 +14,11 @@ import type {
 
 const categories = {
   REQUIREMENT: '요건 변경',
+  ELIGIBILITY: '자격 변경',
   DEADLINE: '마감 변경',
+  DOCUMENT: '첨부 변경',
   ATTACHMENT: '첨부 변경',
+  RESUBMISSION: '재제출 안내',
   GENERAL: '일반 변경',
 } as const
 
@@ -24,6 +28,10 @@ function safeLink(value?: string | null) {
   return ['https:', 'http:'].includes(url.protocol) ? url.href : null
 }
 const emptyEvidence: Evidence = { file: '근거 미제공', location: '', excerpt: '' }
+
+function failureText(failure?: Failure | null) {
+  return failure?.detail ?? failure?.message
+}
 
 export function summary(row: Tracked): Notice {
   const version = row.latestVersion
@@ -36,9 +44,19 @@ export function summary(row: Tracked): Notice {
     revision: version?.officialRevision ?? null,
     version: version?.versionNumber ?? 0,
     versionId: version?.id,
+    versions: version ? [version] : undefined,
     previousRevision: null,
     deadline: version?.bidDeadlineAt ?? null,
-    phase: row.collectionStatus === 'FAILED' ? 'FAILED' : 'COLLECTING',
+    demandAgency: version?.demandAgency,
+    sourceUrl: safeLink(version?.sourceUrl),
+    attachments: version?.attachments?.map((a) => ({ ...a, sourceUrl: safeLink(a.sourceUrl) })),
+    collectionStatus: row.collectionStatus,
+    failure: failureText(row.collectionFailure),
+    phase: row.collectionStatus === 'FAILED'
+      ? 'FAILED'
+      : row.collectionStatus === 'READY' && version
+        ? 'WAITING_FOR_CHECKLIST'
+        : 'COLLECTING',
     documents: [],
     changes: [],
     items: [],
@@ -113,7 +131,9 @@ export function mergeItems(
               ? finding.status
               : 'CHECK',
         reason: finding?.reason ?? '이 요건에 대한 검토 결과가 없습니다.',
-        nextAction: finding?.nextAction ?? '제출 요건 확인',
+        nextAction:
+          finding?.nextAction ??
+          (finding?.status === 'SATISFIED' ? '별도 보완 조치가 필요하지 않습니다.' : '제출 요건 확인'),
         noticeEvidence: noticeEvidenceList[0] ?? emptyEvidence,
         documentEvidence: documentEvidenceList[0],
         noticeEvidenceList,
@@ -130,6 +150,7 @@ function mapChanges(rows: Comparison[], proof: (p: NoticeProof) => Evidence): Ch
       const afterList = change.afterEvidence.map(proof)
       return {
         id: row.changeId + '-' + index,
+        changeId: row.changeId,
         detectedAt: row.detectedAt,
         fromVersionId: row.fromVersionId,
         toVersionId: row.toVersionId,
@@ -159,39 +180,93 @@ export function submissionUnits(data: Submissions, version: Version) {
   }))
 }
 
-export async function loadNotice(
+// The live list can still show deadlines and independent results during an outage.
+// Explicit historical reads keep the strict error and version checks.
+export function loadCurrentNotice(client: Client, id: string, retired: Set<string>) {
+  return readNotice(client, id, retired, true)
+}
+
+export function loadNotice(
   client: Client,
   id: string,
   retired: Set<string>,
   versionId?: string,
   reviewId?: string,
 ): Promise<Notice> {
+  return readNotice(client, id, retired, false, versionId, reviewId)
+}
+
+async function readNotice(
+  client: Client,
+  id: string,
+  retired: Set<string>,
+  partial: boolean,
+  versionId?: string,
+  reviewId?: string,
+): Promise<Notice> {
   const row = await client.detail(id)
   if (row.trackedNoticeId !== id) throw new ApiError(502)
   const latest = row.latestVersion
+  const collectionIncomplete = !!row.collectionStatus && row.collectionStatus !== 'READY'
   if (!latest) {
     if (versionId || reviewId) throw new ApiError(404)
     return summary(row)
   }
   const selectedId = versionId ?? latest.id
+  if (collectionIncomplete && reviewId) throw new ApiError(404)
+  if (collectionIncomplete && selectedId === latest.id) return summary(row)
   const historical = selectedId !== latest.id || !!reviewId
-  const [versions, check, review, files, comparisons, submissions] = await Promise.all([
-    client.versions(id),
-    client.checklist(id, selectedId),
-    client.review(id, selectedId, reviewId),
-    client.documents(id),
-    client.changes(id, historical ? selectedId : undefined),
-    client.submissions(id, selectedId),
+  const unavailable = new Map<string, number>()
+  async function read<T>(name: string, request: Promise<T>, allow404 = true): Promise<T | null> {
+    try {
+      return await request
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error
+      const status = error.status
+      const optional = partial && (status === 0 || status === 408 || status === 429 || status >= 500)
+      if (!optional && !(status === 404 && (allow404 || partial))) throw error
+      if (partial) unavailable.set(name, status)
+      return null
+    }
+  }
+  const [history, check] = await Promise.all([
+    read('공고 이력', client.versions(id), false),
+    collectionIncomplete
+      ? null
+      : read('체크리스트', client.checklist(id, selectedId), !reviewId),
   ])
+  const versions = history ?? []
   const version = selectedId === latest.id ? latest : versions.find((v) => v.id === selectedId)
   if (!version) throw new ApiError(404)
-  if (
-    check.noticeVersionId !== selectedId ||
-    review.noticeVersionId !== selectedId ||
-    (reviewId && review.result && review.result.id !== reviewId)
-  )
+  const snapshot = {
+    ...summary({ ...row, latestVersion: version }),
+    historical,
+    reviewId,
+    versions: [latest, ...versions.filter((v) => v.id !== latest.id)],
+    previousRevision:
+      versions.find((v) => v.versionNumber === version.versionNumber - 1)?.officialRevision ?? null,
+  }
+  if (collectionIncomplete) return snapshot
+  if (check && check.noticeVersionId !== selectedId) throw new ApiError(502)
+  const [reviewResponse, files, changeRows, submissions] = await Promise.all([
+    check ? read('검토 결과', client.review(id, selectedId, reviewId), !reviewId) : null,
+    client.documents ? read('검토 서류', client.documents(id)) : [],
+    check || partial ? read('정정 내역', client.changes(id, historical ? selectedId : undefined)) : [],
+    check ? read('제출 상태', client.submissions(id, selectedId)) : null,
+  ])
+  // Only a missing review and a successfully loaded, empty file list imply no uploads.
+  const noUploads = !partial || (unavailable.get('검토 결과') === 404 && files?.length === 0)
+  const review: Review = reviewResponse ?? {
+    noticeVersionId: selectedId,
+    status: check?.status !== 'READY' ? 'WAITING_FOR_CHECKLIST' : noUploads ? 'NO_UPLOADS' : 'FAILED',
+    result: null,
+    history: [],
+    nextCursor: null,
+    failure: null,
+  }
+  if (review.noticeVersionId !== selectedId || (reviewId && review.result && review.result.id !== reviewId))
     throw new ApiError(502)
-  const docs = documentsFor(files, review, retired, historical)
+  const docs = documentsFor(files ?? [], review, retired, historical)
   function proof(p: NoticeProof): Evidence {
     const source =
       p.noticeVersionId === latest?.id ? latest : versions.find((v) => v.id === p.noticeVersionId)
@@ -202,37 +277,48 @@ export async function loadNotice(
       file: attachment?.fileName ?? (p.attachmentId ? '첨부 ' + p.attachmentId : '공고 원문'),
     }
   }
+  const comparisons = changeRows ?? []
   const comparison = comparisons.find((row) => row.toVersionId === version.id)
+  const completed = check?.status === 'READY' && review.status === 'READY' ? review.result : null
+  const checklistError = unavailable.get('체크리스트')
+  const checklistStatus = checklistError !== undefined && checklistError !== 404 ? 'FAILED' : check?.status
   return {
-    ...summary({ ...row, latestVersion: version }),
-    historical,
-    reviewId,
-    versions: [latest, ...versions.filter((v) => v.id !== latest.id)],
-    previousRevision:
-      versions.find((v) => v.versionNumber === version.versionNumber - 1)?.officialRevision ?? null,
-    demandAgency: version.demandAgency,
-    sourceUrl: safeLink(version.sourceUrl),
-    attachments: version.attachments?.map((a) => ({ ...a, sourceUrl: safeLink(a.sourceUrl) })),
-    phase: check.status === 'FAILED' ? 'FAILED' : review.status,
-    checklistStatus: check.status,
-    comparisonStatus: comparison?.comparisonStatus ?? 'READY',
-    failure: check.failure?.message ?? review.failure?.message ?? comparison?.failure?.message,
+    ...snapshot,
+    phase:
+      checklistStatus === 'FAILED'
+        ? 'FAILED'
+        : checklistStatus === 'READY'
+          ? review.status
+          : 'WAITING_FOR_CHECKLIST',
+    checklistStatus,
+    comparisonStatus: comparison?.comparisonStatus ?? (changeRows ? 'READY' : undefined),
+    failure: failureText(check?.failure) ?? failureText(review.failure) ?? failureText(comparison?.failure),
+    unavailable: [...unavailable.keys()].sort(),
     history: review.history,
     reviewDocumentIds: review.result?.documentIds,
+    reviewCompletedAt: completed?.completedAt,
+    reviewResultId: completed?.id,
     documents: docs,
-    items: mergeItems(check, review, docs, proof),
+    items: check ? mergeItems(check, review, docs, proof) : [],
+    comparisons: comparisons.map(
+      ({ changeId, fromVersionId, toVersionId, detectedAt, comparisonStatus }) => ({
+        changeId, fromVersionId, toVersionId, detectedAt, comparisonStatus,
+      }),
+    ),
     changes: mapChanges(comparisons, proof),
-    units: check.status === 'READY' ? submissionUnits(submissions, version) : [],
+    units: check?.status === 'READY' && submissions ? submissionUnits(submissions, version) : [],
   }
 }
 
 export function inProgress(n: Notice) {
+  if (n.refreshFailed) return false
   const pending = (s?: string) => s === 'RUNNING' || s === 'QUEUED'
   return (
     n.phase === 'COLLECTING' ||
     n.phase === 'WAITING_FOR_CHECKLIST' ||
     pending(n.phase) ||
     pending(n.comparisonStatus) ||
+    n.comparisons?.some((row) => pending(row.comparisonStatus)) ||
     pending(n.checklistStatus)
   )
 }

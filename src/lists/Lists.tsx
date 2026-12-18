@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
 import {
-  ArrowDownToLine,
   ArrowRight,
   BellRing,
   Blocks,
@@ -13,13 +12,9 @@ import {
   History,
   Info,
   ListChecks,
-  MonitorUp,
-  Puzzle,
-  Sparkles,
   TriangleAlert,
-  X,
 } from 'lucide-react'
-import ImportResults from './ImportResults'
+import NoticeRegistrationPanel from './NoticeRegistrationPanel'
 import type { ViewProps, Notice } from '../model'
 import { dateText } from '../data'
 import {
@@ -51,6 +46,7 @@ import {
 } from './listModel'
 import type { ChangeRow, DocumentRow, ListPage, TaskRow } from './listModel'
 import styles from './Lists.module.css'
+
 
 const configs: Record<
   ListPage,
@@ -104,7 +100,7 @@ export default function Lists(props: ViewProps) {
       ? props.route.page
       : 'notices'
   ) as ListPage
-  return <ListView key={`${page}:${props.route.filter ?? ''}`} {...props} page={page} />
+  return <ListView key={page} {...props} page={page} />
 }
 
 function ListView({
@@ -113,14 +109,14 @@ function ListView({
   route,
   now,
   page,
-  live,
-  lookupImport,
+  registration,
 }: ViewProps & { page: ListPage }) {
   const initialFilter =
     page === 'notices' && ['active', 'urgent'].includes(route.filter ?? '') ? route.filter! : 'all'
   const [filter, setFilter] = useState(initialFilter)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState(configs[page].sorts[0].value)
+
   const tasks = useMemo(() => tasksFor(notices), [notices])
   const changes = useMemo(() => changesFor(notices), [notices])
   const documents = useMemo(() => documentsFor(notices), [notices])
@@ -148,11 +144,20 @@ function ListView({
       : page === 'changes'
         ? [
             { value: 'all', label: '전체', count: changes.length },
-            ...(['요건 변경', '마감 변경', '첨부 변경', '일반 변경'] as const).map((category) => ({
-              value: category,
-              label: category,
-              count: changes.filter((row) => row.change.category === category).length,
-            })),
+            ...(['요건 변경', '마감 변경', '첨부 변경', '자격 변경', '재제출 안내', '일반 변경'] as const)
+              .filter(
+                (category) =>
+                  category === '요건 변경' ||
+                  category === '마감 변경' ||
+                  category === '첨부 변경' ||
+                  category === '일반 변경' ||
+                  changes.some((row) => row.change.category === category),
+              )
+              .map((category) => ({
+                value: category,
+                label: category,
+                count: changes.filter((row) => row.change.category === category).length,
+              })),
           ]
         : page === 'tasks'
           ? [
@@ -383,8 +388,8 @@ function ListView({
         )}
       </div>
 
-      {page === 'notices' && route.filter === 'import' && (
-        <ImportGuide notices={notices} go={go} route={route} live={live} lookupImport={lookupImport} />
+      {page === 'notices' && (
+        <NoticeRegistrationPanel registration={registration} notices={notices} go={go} route={route} />
       )}
 
       <section className={styles.listCard} aria-label={config.title}>
@@ -392,16 +397,7 @@ function ListView({
           title={config.title}
           detail={config.detail}
           action={
-            page === 'notices' ? (
-              <button
-                type="button"
-                className={styles.primaryButton}
-                onClick={() => go({ page: 'notices', filter: 'import' })}
-              >
-                <Puzzle size={16} aria-hidden="true" />
-                확장으로 가져오기
-              </button>
-            ) : (
+            page !== 'notices' && (
               <span className={styles.contextLabel}>
                 <Blocks size={14} aria-hidden="true" />
                 모든 추적 공고
@@ -439,7 +435,7 @@ function ListView({
               filtered
                 ? '검색어를 바꾸거나 필터를 초기화해 보세요.'
                 : page === 'notices'
-                  ? '나라장터에서 BidPatch 확장으로 공고를 가져오면 이곳에 표시됩니다.'
+                  ? '나라장터 입찰공고번호를 등록하면 이곳에 표시됩니다.'
                   : page === 'changes'
                     ? comparison || '확인된 변경이 생기면 이전·이후 내용과 함께 이곳에 표시됩니다.'
                     : page === 'tasks'
@@ -457,7 +453,7 @@ function ListView({
                     className={styles.secondaryButton}
                     onClick={() => go({ page: 'notices', filter: 'import' })}
                   >
-                    확장 사용 방법 보기
+                    공고번호 등록 방법 보기
                     <ArrowRight size={15} aria-hidden="true" />
                   </button>
                 ) : page === 'documents' || (page === 'tasks' && hasPending) ? (
@@ -474,7 +470,7 @@ function ListView({
             }
           />
         ) : page === 'notices' ? (
-          <NoticeRows rows={visibleNotices} go={go} now={now} />
+          <NoticeRows highlightId={registration?.highlightId} rows={visibleNotices} go={go} now={now} />
         ) : page === 'changes' ? (
           <ChangeRows rows={visibleChanges} go={go} />
         ) : page === 'tasks' ? (
@@ -521,7 +517,7 @@ function ListView({
   )
 }
 
-function NoticeRows({ rows, go, now }: { rows: Notice[]; go: ViewProps['go']; now: string }) {
+function NoticeRows({ rows, go, now, highlightId }: { highlightId?: string; rows: Notice[]; go: ViewProps['go']; now: string }) {
   return (
     <div className={styles.tableWrap}>
       <table className={`${styles.table} ${styles.noticeTable}`}>
@@ -537,19 +533,22 @@ function NoticeRows({ rows, go, now }: { rows: Notice[]; go: ViewProps['go']; no
         <tbody>
           {rows.map((notice) => {
             const state = noticeState(notice)
+            const previousCollection = notice.versionId && notice.collectionStatus && notice.collectionStatus !== 'READY'
             const met = notice.items.filter((item) => item.status === 'MET').length
             const remaining = notice.items.length - met
             return (
-              <tr key={notice.id}>
+              <tr key={notice.id} data-registered={notice.id === highlightId || undefined}>
                 <td className={styles.primaryCell}>
                   <div className={styles.noticeTopline}>
                     <span>{notice.agency}</span>
-                    <span>공식 차수 {notice.revision ?? '미확인'}</span>
+                    {notice.revision && (
+                      <span>{previousCollection ? '마지막 수집 차수' : '공식 차수'} {notice.revision}</span>
+                    )}
                   </div>
                   <DetailButton onClick={() => go({ page: 'detail', id: notice.id, tab: 'checklist' })}>
                     {notice.title}
                   </DetailButton>
-                  <span className={styles.meta}>{notice.number}</span>
+                  {notice.number !== notice.title && <span className={styles.meta}>{notice.number}</span>}
                 </td>
                 <td data-label="상태">
                   <Badge tone={state.tone}>{state.text}</Badge>
@@ -583,9 +582,13 @@ function NoticeRows({ rows, go, now }: { rows: Notice[]; go: ViewProps['go']; no
                         ? '검토할 요건 없음'
                         : notice.phase === 'NO_UPLOADS'
                           ? '서류 추가 필요'
-                          : notice.phase === 'FAILED'
-                            ? '분석 결과 확인 필요'
-                            : '결과 준비 중'}
+                          : notice.phase === 'NOT_REQUESTED'
+                            ? '검토 실행 필요'
+                            : notice.phase === 'FAILED'
+                              ? notice.collectionStatus === 'FAILED'
+                                ? '원본 수집 확인 필요'
+                                : '분석 결과 확인 필요'
+                              : '결과 준비 중'}
                     </span>
                   )}
                 </td>
@@ -610,9 +613,9 @@ function ChangeRows({ rows, go }: { rows: ChangeRow[]; go: ViewProps['go'] }) {
             <div className={styles.changeTitle}>
               <Badge
                 tone={
-                  change.category === '요건 변경'
+                  change.category === '요건 변경' || change.category === '자격 변경'
                     ? 'purple'
-                    : change.category === '마감 변경'
+                    : change.category === '마감 변경' || change.category === '재제출 안내'
                       ? 'orange'
                       : 'blue'
                 }
@@ -815,65 +818,5 @@ function DocumentRows({ rows, go }: { rows: DocumentRow[]; go: ViewProps['go'] }
         </tbody>
       </table>
     </div>
-  )
-}
-
-function ImportGuide(props: Omit<ViewProps, 'now'>) {
-  return (
-    <section className={styles.importGuide} aria-labelledby="bidpatch-import-title">
-      <div className={styles.importHeading}>
-        <span className={styles.importIcon}>
-          <Puzzle size={22} aria-hidden="true" />
-        </span>
-        <div>
-          <h2 id="bidpatch-import-title">확장 프로그램으로 공고 가져오기</h2>
-          <p>나라장터에서 선택한 공고를 내 추적 목록에 모아보세요.</p>
-        </div>
-        <button
-          type="button"
-          className={styles.iconButton}
-          onClick={() => props.go({ page: 'notices' })}
-          aria-label="확장 사용 안내 닫기"
-        >
-          <X size={18} aria-hidden="true" />
-        </button>
-      </div>
-      <ol className={styles.importSteps}>
-        <li>
-          <span className={styles.stepNumber}>01</span>
-          <MonitorUp size={20} aria-hidden="true" />
-          <h3>나라장터 열기</h3>
-          <p>
-            나라장터에 로그인한 뒤<br />
-            나의투찰내역으로 이동하세요.
-          </p>
-        </li>
-        <li>
-          <span className={styles.stepNumber}>02</span>
-          <Puzzle size={20} aria-hidden="true" />
-          <h3>BidPatch 확장 실행</h3>
-          <p>
-            브라우저의 확장 프로그램에서
-            <br />
-            BidPatch를 실행하세요.
-          </p>
-        </li>
-        <li>
-          <span className={styles.stepNumber}>03</span>
-          <ArrowDownToLine size={20} aria-hidden="true" />
-          <h3>추적할 공고 선택</h3>
-          <p>
-            가져올 공고를 선택한 뒤<br />내 공고에서 수집 상태를 확인하세요.
-          </p>
-        </li>
-      </ol>
-      {!props.live && (
-        <p className={styles.importNote}>
-          <Sparkles size={15} aria-hidden="true" />
-          아래는 예시 결과입니다. 데모에서는 나라장터 공고를 수집하지 않습니다.
-        </p>
-      )}
-      <ImportResults key={props.route.importId} {...props} />
-    </section>
   )
 }

@@ -9,7 +9,7 @@ import {
   ChevronRight,
   ListChecks,
   Files,
-  CloudDownload,
+  CirclePlus,
   CircleHelp,
   LayoutDashboard,
   FolderOpen,
@@ -20,7 +20,7 @@ import {
   PanelLeftOpen,
 } from 'lucide-react'
 import Dashboard from './dashboard/Dashboard'
-import { live } from './api/client'
+import { api, ApiError, live } from './api/client'
 import { saveFile, useServer } from './api/useServer'
 import type { Session } from './api/types'
 import { createDemo, completeDemo, demoSelection } from './demo'
@@ -151,10 +151,10 @@ function Dialog({
         )}
         {kind === 'help' && live && (
           <>
-            <p>확장 프로그램에서 공고를 가져오고 공고별로 제출 요건과 정정 근거를 확인하세요.</p>
+            <p>나라장터 입찰공고번호를 등록하고 공고별로 제출 요건과 정정 근거를 확인하세요.</p>
             <p>검토 서류는 서버에 전송됩니다. 실제 제출은 나라장터에서 진행한 뒤 직접 표시하세요.</p>
             <button className="bp-primary" onClick={() => go({ page: 'notices', filter: 'import' })}>
-              가져오기 결과 확인
+              공고 등록
             </button>
           </>
         )}
@@ -185,10 +185,35 @@ function Dialog({
 export default function App() {
   const [session, setSession] = useState<Session>()
   const [message, setMessage] = useState('')
+  const [restoring, setRestoring] = useState(live)
+  const restoration = useRef<Promise<Session> | undefined>(undefined)
+
+  useEffect(() => {
+    if (!live) return
+    let active = true
+    restoration.current ??= api.restoreSession()
+    void restoration.current
+      .then((restored) => {
+        if (active) setSession(restored)
+      })
+      .catch((error) => {
+        if (active && !(error instanceof ApiError && error.status === 401)) {
+          setMessage('세션을 확인하지 못했습니다. 다시 로그인해 주세요.')
+        }
+      })
+      .finally(() => {
+        if (active) setRestoring(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
   const endSession = useCallback((reason: string) => {
     setMessage(reason)
     setSession(undefined)
   }, [])
+  if (restoring) return <p role="status">로그인 상태를 확인하고 있어요...</p>
   if (live && !session) return <LoginGate message={message} onLogin={setSession} />
   return <Workspace session={session} endSession={endSession} />
 }
@@ -268,7 +293,10 @@ function Workspace({
     const href = hrefFor(
       sameDetail ? { ...target, versionId: route.versionId, reviewId: route.reviewId } : target,
     )
-    if (location.hash === href) window.scrollTo(0, 0)
+    if (location.hash === href && target.page === 'notices' && target.filter === 'import') {
+      // Reopen the registration section even when its link is already selected.
+      setRoute(parseRoute(href))
+    } else if (location.hash === href) window.scrollTo(0, 0)
     else {
       location.hash = href
       setRoute(parseRoute(href))
@@ -310,7 +338,7 @@ function Workspace({
       return void server.mutate(selected.id, async () => {
         await server.client.upload(selected.id, file, replacesDocumentId, key)
         if (replacesDocumentId) server.excluded(selected.id).add(replacesDocumentId)
-        setToast('서류가 등록되었습니다.')
+        setToast('서류가 등록되었습니다. 모든 서류를 올린 뒤 서류 검토를 실행해 주세요.')
       })
     }
     const next = {
@@ -331,6 +359,17 @@ function Workspace({
         setToast('서류를 삭제했습니다.')
       })
     review(selected, deleteDocument(selected.documents, id))
+  }
+  function startReview() {
+    if (!live || !selected || selected.historical || selected.checklistStatus !== 'READY') return
+    return void server.mutate(selected.id, async () => {
+      const started = await server.client.startReview(selected.id)
+      setToast(
+        started.status === 'READY'
+          ? '이미 완료된 검토 결과가 있습니다.'
+          : '서류 검토를 시작했습니다.',
+      )
+    })
   }
   function mark(code: string, submitted: boolean) {
     if (
@@ -388,8 +427,11 @@ function Workspace({
     go,
     now: live ? server.now : demoNow,
     live,
-    lookupImport: live ? server.lookupImport : undefined,
+    registration: server.registration,
   }
+  const missingResources = route.page === 'detail'
+    ? selected?.unavailable ?? []
+    : [...new Set(notices.flatMap((n) => n.unavailable ?? []))]
   return (
     <div className={'bp-app' + (menu ? ' bp-open' : '') + (compact ? ' bp-compact' : '')}>
       {menu && <button className="bp-backdrop" aria-label="메뉴 닫기" onClick={() => setMenu(false)} />}
@@ -426,12 +468,12 @@ function Workspace({
           ))}
           <hr />
           <button
-            title="공고 가져오기"
-            aria-label="공고 가져오기"
+            title="공고 등록"
+            aria-label="공고 등록"
             onClick={() => go({ page: 'notices', filter: 'import' })}
           >
-            <CloudDownload size={20} />
-            <span>공고 가져오기</span>
+            <CirclePlus size={20} />
+            <span>공고 등록</span>
           </button>
         </nav>
         <div className="bp-side-bottom">
@@ -539,6 +581,12 @@ function Workspace({
             <button onClick={server.retry}>다시 불러오기</button>
           </div>
         )}
+        {live && !server.error && route.page !== 'home' && missingResources.length > 0 && (
+          <div className="bp-message" role="status">
+            {missingResources.join('·')} 정보를 불러오지 못해 일부 항목이 표시되지 않습니다.
+            <button disabled={server.busy} onClick={server.retry}>다시 불러오기</button>
+          </div>
+        )}
         {live && server.pending ? (
           <div className="bp-message" role="status">
             공고 정보를 불러오고 있습니다.
@@ -574,6 +622,7 @@ function Workspace({
               }
               upload={upload}
               remove={remove}
+              startReview={live ? startReview : undefined}
               mark={mark}
             />
           ) : (
@@ -585,7 +634,7 @@ function Workspace({
             </section>
           )
         ) : (
-          <Lists key={route.page + (route.filter ?? '')} {...view} />
+          <Lists key={route.page} {...view} />
         )}
       </main>
       {overlay && <Dialog kind={overlay} go={go} notices={notices} close={() => show(undefined)} />}
