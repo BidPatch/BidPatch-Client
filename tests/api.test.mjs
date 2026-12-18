@@ -715,3 +715,56 @@ test('notification API methods and route/badge helpers match server contract', a
   )
   assert.deepEqual(notificationRoute(marked, [{ id: 'other' }]), { page: 'notices' })
 })
+
+test('email verification sends code, exchanges it for a token and passes the token on signup', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body), auth: init.headers.get('Authorization') })
+    if (url.endsWith('/auth/email-verifications')) {
+      return Response.json(
+        { email: 'a@b.test', expiresAt: '2030-01-01T00:10:00Z', resendAvailableAt: '2030-01-01T00:01:00Z' },
+        { status: 202 },
+      )
+    }
+    if (url.endsWith('/auth/email-verifications/verify')) {
+      return Response.json({ email: 'a@b.test', verificationToken: 'tok', expiresAt: '2030-01-01T00:30:00Z' })
+    }
+    return Response.json({ user: { id: '1', name: '홍', email: 'a@b.test', emailVerifiedAt: '2030-01-01T00:02:00Z' } }, { status: 201 })
+  })
+  const client = createClient('/api/v1')
+  assert.equal((await client.requestEmailVerification('a@b.test')).resendAvailableAt, '2030-01-01T00:01:00Z')
+  assert.equal((await client.verifyEmailCode('a@b.test', '012345')).verificationToken, 'tok')
+  assert.equal((await client.signup('홍', 'a@b.test', 'password1', 'tok')).user.emailVerifiedAt, '2030-01-01T00:02:00Z')
+  assert.deepEqual(calls.map((c) => c.url), [
+    '/api/v1/auth/email-verifications',
+    '/api/v1/auth/email-verifications/verify',
+    '/api/v1/auth/signup',
+  ])
+  assert.deepEqual(calls[1].body, { email: 'a@b.test', code: '012345' })
+  assert.deepEqual(calls[2].body, { name: '홍', email: 'a@b.test', password: 'password1', verificationToken: 'tok' })
+  assert.ok(calls.every((c) => c.auth === null))
+})
+
+test('email verification errors expose remaining attempts, retry-after and Korean messages', async (t) => {
+  const replies = [
+    Response.json({ code: 'EMAIL_VERIFICATION_CODE_MISMATCH', remainingAttempts: 3 }, { status: 400 }),
+    Response.json({ code: 'RATE_LIMIT_EXCEEDED' }, { status: 429, headers: { 'Retry-After': '42' } }),
+    Response.json({ code: 'EMAIL_VERIFICATION_EXPIRED' }, { status: 410 }),
+    Response.json({ code: 'MAIL_DELIVERY_FAILED' }, { status: 503 }),
+    Response.json({ code: 'EMAIL_VERIFICATION_REQUIRED' }, { status: 400 }),
+  ]
+  t.mock.method(globalThis, 'fetch', async () => replies.shift())
+  const client = createClient('/api/v1')
+  const mismatch = await client.verifyEmailCode('a@b.test', '000000').catch((e) => e)
+  assert.ok(mismatch instanceof ApiError)
+  assert.equal(mismatch.code, 'EMAIL_VERIFICATION_CODE_MISMATCH')
+  assert.equal(mismatch.remainingAttempts, 3)
+  assert.equal(mismatch.message, '인증코드가 일치하지 않습니다.')
+  const limited = await client.requestEmailVerification('a@b.test').catch((e) => e)
+  assert.equal(limited.status, 429)
+  assert.equal(limited.retryAfter, 42)
+  assert.equal(limited.remainingAttempts, undefined)
+  assert.match((await client.verifyEmailCode('a@b.test', '000000').catch((e) => e)).message, /만료/)
+  assert.match((await client.requestEmailVerification('a@b.test').catch((e) => e)).message, /인증 메일을 보내지 못했습니다/)
+  assert.match((await client.signup('홍', 'a@b.test', 'password1', 'old').catch((e) => e)).message, /이메일 인증을 완료/)
+})
