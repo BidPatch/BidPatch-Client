@@ -183,3 +183,41 @@ export interface Submissions {
   checklistStatus: Job | null
   items: Submission[]
 }
+export type NotificationType =
+  | 'CHECKLIST_READY'
+  | 'CHECKLIST_FAILED'
+  | 'REVISION_READY'
+  | 'REVISION_FAILED'
+  | 'REVIEW_READY'
+  | 'AUTO_REVIEW_READY'
+  | 'AUTO_REVIEW_ACTION_REQUIRED'
+  | 'REVIEW_FAILED'
+  | 'COLLECTION_FAILED'
+export type NotificationTargetTab = 'CHECKLIST' | 'CHANGES' | 'DOCUMENTS' | 'SUBMISSION'
+export interface NotificationDto {
+  id: string
+  type: NotificationType
+  title: string
+  body: string
+  trackedNoticeId: string | null
+  noticeVersionId: string | null
+  changeId: string | null
+  reviewId: string | null
+  targetTab: NotificationTargetTab
+  read: boolean
+  readAt: string | null
+  createdAt: string
+}
+export interface NotificationPage {
+  items: NotificationDto[]
+  unreadCount: number
+  nextCursor: string | null
+}
+export interface UnreadCountResponse {
+  unreadCount: number
+  latestNotificationId: string | null
+}
+export interface MarkAllReadResponse {
+  updatedCount: number
+  readAt: string
+}
