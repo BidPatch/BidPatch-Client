@@ -6,6 +6,7 @@ import type { Session } from './types'
 import { ApiError, baseUrl, createClient, type Client } from './client'
 import { inProgress, loadCurrentNotice, loadNotice, summary } from './notices'
 import { createReviewFollowUp } from './calendarRefresh'
+import { appNow } from './demoClock'
 
 const message = (error: unknown) =>
   error instanceof ApiError ? error.message : '서버 응답을 확인하지 못했습니다.'
@@ -77,7 +78,7 @@ export function useServer(
       refresh((i) => i + 1)
     }
   }, [reloadQueued, busy, refreshing, notices, error])
-  const [now, setNow] = useState(() => new Date().toISOString())
+  const [now, setNow] = useState(appNow)
   const retry = () => {
     if (!lock.current) refresh((i) => i + 1)
   }
@@ -90,7 +91,7 @@ export function useServer(
 
   useEffect(() => {
     if (!session) return
-    const tick = () => setNow(new Date().toISOString())
+    const tick = () => setNow(appNow())
     const clock = setInterval(tick, 30000)
     window.addEventListener('focus', tick)
     return () => {
