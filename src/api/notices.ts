@@ -110,7 +110,7 @@ export function mergeItems(
     review.status === 'READY' ? result?.items.map((item) => [item.checklistItemId, item]) : [],
   )
   return check.checklist.items.map(
-    ({ id, title, evidence, previousItemId: _previous, ...requirement }) => {
+    ({ id, title, evidence, previousItemId, ...requirement }) => {
       const finding = findings.get(id)
       const noticeEvidenceList = (
         finding?.noticeEvidence?.length ? finding.noticeEvidence : evidence
@@ -122,6 +122,7 @@ export function mergeItems(
       return {
         id,
         title,
+        previousItemId,
         requirement: { ...requirement, requiredDocuments: requirement.requiredDocuments ?? [] },
         unreviewed: !finding,
         status:

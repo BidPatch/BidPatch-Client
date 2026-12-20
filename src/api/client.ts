@@ -1,3 +1,4 @@
+import { sendFile, type UploadTransfer } from './upload.ts'
 import type {
   AccessTokenResponse,
   Candidate,
@@ -33,6 +34,7 @@ function checkAccessToken<T extends AccessTokenResponse>(response: T): T {
 }
 
 const errors: Record<string, string> = {
+  UPLOAD_CANCELLED: '전송 요청을 취소했습니다. 서버에 이미 도착했을 수 있어 서류 목록을 다시 확인합니다.',
   DOCUMENT_NOT_CURRENT: '이미 보완되었거나 삭제된 서류입니다. 최신 파일을 확인해 주세요.',
   CHECKLIST_NOT_READY: '체크리스트가 준비된 후에 실행할 수 있습니다.',
   NO_UPLOADED_DOCUMENTS: '검토할 서류가 없습니다. 먼저 서류를 업로드해 주세요.',
@@ -118,7 +120,7 @@ export function createClient(
 
   async function request<T>(
     route: string,
-    init: RequestInit = {},
+    init: RequestInit & { transfer?: UploadTransfer } = {},
     binary = false,
     webAuth = false,
     retried = false,
@@ -130,20 +132,25 @@ export function createClient(
     const requestToken = activeToken
     if (requestToken) headers.set('Authorization', 'Bearer ' + requestToken)
     if (typeof init.body === 'string') headers.set('Content-Type', 'application/json')
-    const timeout = AbortSignal.timeout(binary || init.body instanceof FormData ? 90000 : 20000)
-    const signals = [timeout]
+    const { transfer, ...requestInit } = init
+    const signals: AbortSignal[] = []
+    if (transfer) signals.push(transfer.signal)
+    else signals.push(AbortSignal.timeout(binary || init.body instanceof FormData ? 90000 : 20000))
     if (signal) signals.push(signal)
     if (init.signal) signals.push(init.signal)
-    const options = { ...init, headers, signal: AbortSignal.any(signals) }
+    const options = { ...requestInit, headers, signal: AbortSignal.any(signals) }
     let response: Response
     try {
-      response = await fetch(base + route, {
-        ...options,
-        cache: 'no-store',
-        credentials: webAuth ? 'include' : 'omit',
-        redirect: 'error',
-      })
+      response = transfer && init.body instanceof FormData
+        ? await sendFile(base + route, headers, init.body, options.signal, transfer.progress)
+        : await fetch(base + route, {
+            ...options,
+            cache: 'no-store',
+            credentials: webAuth ? 'include' : 'omit',
+            redirect: 'error',
+          })
     } catch {
+      if (transfer?.signal.aborted) throw new ApiError(499, 'UPLOAD_CANCELLED')
       throw new ApiError(0)
     }
     if (!response.ok) {
@@ -234,7 +241,13 @@ export function createClient(
     untrack: (id: string) => request<void>(path(id), { method: 'DELETE' }),
     documents: (id: string) =>
       collect((cursor) => request<Page<DocumentDto>>(path(id) + '/documents' + query({ cursor }))),
-    upload: (id: string, file: File, replacesDocumentId: string | undefined, key: string) => {
+    upload: (
+      id: string,
+      file: File,
+      replacesDocumentId: string | undefined,
+      key: string,
+      transfer?: UploadTransfer,
+    ) => {
       const body = new FormData()
       body.append('file', file)
       if (replacesDocumentId) body.append('replacesDocumentId', replacesDocumentId)
@@ -242,16 +255,17 @@ export function createClient(
         method: 'POST',
         body,
         headers: { 'Idempotency-Key': key },
+        transfer,
       })
     },
     remove: (id: string, doc: string) =>
       request<void>(path(id) + '/documents/' + segment(doc), { method: 'DELETE' }),
-    download: (id: string, doc: string) =>
-      request<Blob>(path(id) + '/documents/' + segment(doc) + '/download', {}, true),
-    attachment: (id: string, version: string, attachment: string) =>
+    download: (id: string, doc: string, signal?: AbortSignal) =>
+      request<Blob>(path(id) + '/documents/' + segment(doc) + '/download', { signal }, true),
+    attachment: (id: string, version: string, attachment: string, signal?: AbortSignal) =>
       request<Blob>(
         path(id) + '/versions/' + segment(version) + '/attachments/' + segment(attachment) + '/download',
-        {},
+        { signal },
         true,
       ),
     startReview: (id: string) =>

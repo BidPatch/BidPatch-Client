@@ -555,5 +555,14 @@ button:disabled {
   color: #525465;
   font-size: 14px;
 }
+.bp-transfer {
+  position: fixed;
+  inset: auto 16px 16px auto;
+  z-index: 50;
+  width: min(420px, calc(100% - 32px));
+  box-shadow: 0 6px 32px #25244220;
+}
+.bp-transfer strong { width: 100%; overflow-wrap: anywhere; }
+.bp-transfer progress { flex: 1; min-width: 70px; accent-color: #5942bb; }
 .bp-message[role=alert] { background: #fff3eb; color: #853912; }
 .bp-message button { color: #5942bb; font-weight: 650; }

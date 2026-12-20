@@ -269,7 +269,11 @@ async function mock(page) {
       return json({
         noticeVersionId: id,
         status: 'READY',
-        checklist: { id: 'cl', noticeVersionId: id, items: [checklist] },
+        checklist: {
+          id: 'cl',
+          noticeVersionId: id,
+          items: [{ ...checklist, previousItemId: !past && state.compare ? 'cli' : null }],
+        },
       })
     if (p === '/tracked-notices/tr/documents' && req.method() === 'POST') {
       const key = req.headers()['idempotency-key']
@@ -300,7 +304,7 @@ async function mock(page) {
       p === '/tracked-notices/tr/versions/nv2/attachments/att/download' ||
       p === '/tracked-notices/tr/documents/doc/download'
     ) {
-      return route.fulfill({ status: 200, contentType: 'application/pdf', body: 'fixture file' })
+      return route.fulfill({ status: 200, contentType: 'application/pdf', body: state.pdf ?? 'fixture file' })
     }
     if (p === '/tracked-notices/tr/review-results' && req.method() === 'POST') {
       expect(state.docs.length).toBeGreaterThan(0)
@@ -336,7 +340,7 @@ async function mock(page) {
                 items: [
                   {
                     checklistItemId: 'cli',
-                    status: 'SATISFIED',
+                    status: !past && state.compare ? 'NEEDS_UPDATE' : 'SATISFIED',
                     reason: '검토한 서류에 근거가 있습니다.',
                     nextAction: '확인 완료',
                     noticeEvidence: [evidence],
@@ -519,7 +523,7 @@ test('인증, 업로드 재시도, 검토 갱신과 이력, 차수별 제출 표
   await tab(page, /검토 서류/).click()
   await page
     .locator('input[type=file]')
-    .setInputFiles({ name: 'proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fixture') })
+    .setInputFiles({ name: 'proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7 fixture') })
   await btn(page, '서류 추가').click()
   await btn(page, '같은 요청 다시 시도').click()
   await expect(page.getByText('서류 검토를 시작할 수 있어요')).toBeVisible()
@@ -973,4 +977,102 @@ test('이메일 인증 전 계정은 이메일 알림 설정을 바꿀 수 없�
   const account = page.getByRole('dialog', { name: '내 계정' })
   await expect(account.getByRole('checkbox', { name: '이메일 알림 받기' })).toBeDisabled()
   await expect(account).toContainText('이메일 인증을 마친 계정만')
+})
+
+test('잘못된 PDF는 전송하지 않고 전송 취소 뒤 서류를 다시 조회한다', async ({ page }) => {
+  const state = await mock(page)
+  await page.goto('./#/detail?id=tr&tab=documents')
+  await signIn(page)
+  const input = page.locator('input[type=file]')
+  await expect(input).toHaveAttribute('accept', '.pdf,application/pdf')
+  await input.setInputFiles({
+    name: 'a.docx',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from('example'),
+  })
+  await expect(page.getByText(/PDF 파일.*만 업로드할 수 있어요/)).toBeVisible()
+  await input.setInputFiles({
+    name: 'bad.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('not a pdf'),
+  })
+  await expect(page.getByText(/파일 내용이 PDF 형식이 아니에요/)).toBeVisible()
+  await expect(btn(page, '서류 추가')).toBeDisabled()
+  expect(state.posted).toHaveLength(0)
+  await input.setInputFiles({
+    name: 'ok.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.5'),
+  })
+  const hold = Promise.withResolvers()
+  await page.route('**/tracked-notices/tr/documents', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    await hold.promise
+    await route.abort().catch(() => {})
+  })
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/documents'))
+  await btn(page, '서류 추가').click()
+  await sent
+  await expect(page.getByRole('progressbar', { name: '서류 전송률' })).toBeVisible()
+  const refresh = page.waitForRequest((r) => r.method() === 'GET' && r.url().endsWith('/documents'))
+  await btn(page, '전송 취소').click()
+  hold.resolve()
+  await expect(page.getByText(/전송 요청을 취소했습니다/)).toBeVisible()
+  await refresh
+  await expect(btn(page, '같은 요청 다시 시도')).toHaveCount(0)
+  expect(state.reviewStarts).toBe(0)
+})
+
+test('첨부 순서와 종류로 찾아 모바일에서 근거가 있는 PDF 쪽을 연다', async ({ page, context }) => {
+  const state = await mock(page)
+  const sample = await context.newPage()
+  await sample.setContent(
+    '<p style="break-after:page">First</p><p style="break-after:page">Second</p><p>실적 2건 이상</p>',
+  )
+  state.pdf = await sample.pdf()
+  await sample.close()
+  state.notice.latestVersion.attachments = [
+    { id: 'form', fileName: '서식.hwp', documentKind: 'FORM', sourceSequence: 2 },
+    { id: 'att', fileName: '요청서.pdf', documentKind: 'RFP', sourceSequence: 1 },
+  ]
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./#/detail?id=tr')
+  await signIn(page)
+  await page.getByText('공고 첨부파일 2개').click()
+  await expect(page.locator('details li').first()).toContainText('요청서.pdf')
+  await expect(page.getByText('요건 1개 근거')).toBeVisible()
+  await page.getByLabel('첨부파일 종류').selectOption({ label: '서식' })
+  await expect(btn(page, '미리보기')).toHaveCount(0)
+  await page.getByLabel('첨부파일 종류').selectOption('')
+  await page.getByLabel('첨부파일 검색').fill('요청서')
+  await expect(btn(page, '미리보기')).toBeVisible()
+  await expect(page.getByText('서식.hwp')).toHaveCount(0)
+  await page
+    .getByRole('button', { name: /요청서.pdf.*근거 발췌/ })
+    .first()
+    .click()
+  await btn(page, 'PDF에서 근거 보기').click()
+  const dialog = page.getByRole('dialog', { name: 'PDF 미리보기' })
+  await expect(dialog.locator('canvas[aria-label="3쪽"]')).toBeVisible()
+  await expect(dialog.getByLabel('PDF 문구 검색')).toHaveValue('실적 2건 이상')
+  await expect(dialog.locator('mark').first()).toBeVisible()
+  await btn(dialog, '미리보기 닫기').click()
+  await btn(page, '근거 창 닫기').click()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
+})
+
+test('완료된 두 버전의 이전 요건 ID를 따라 서버 검토 결과를 비교한다', async ({ page }) => {
+  const state = await mock(page)
+  state.docs = [{ id: 'doc', fileName: 'proof.pdf', sizeBytes: 123, uploadedAt: at, isCurrent: true }]
+  state.compare = true
+  state.reviewStarted = true
+  state.poll = 1
+  await page.goto('./#/detail?id=tr&tab=changes')
+  await signIn(page)
+  await btn(page, '정정 전후 검토 결과 비교').click()
+  await expect(page.getByText('충족 → 보완 필요')).toBeVisible()
+  await expect(page.getByText('두 검토에 같은 서류를 사용했습니다.')).toBeVisible()
+  expect(state.reviewStarts).toBe(0)
+  await btn(page, '이전 요건 보기').click()
+  await expect(page.getByLabel('공고 버전')).toHaveValue('nv1')
 })

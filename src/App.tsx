@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import Dashboard from './dashboard/Dashboard'
 import { api, ApiError, live } from './api/client'
+import { loadNotice } from './api/notices'
 import { saveFile, useServer } from './api/useServer'
 import {
   formatNotificationTime,
@@ -325,6 +326,11 @@ function Workspace({
   const [menu, setMenu] = useState(false)
   const [compact, setCompact] = useState(false)
   const [alertDot, setAlertDot] = useState(true)
+  const [transfer, setTransfer] = useState<{
+    name: string
+    percent: number
+    controller: AbortController
+  }>()
   const [toast, setToast] = useState('')
   const timers = useRef(new Map<string, number>())
   const main = useRef<HTMLElement>(null)
@@ -428,7 +434,15 @@ function Workspace({
     if (live) {
       const key = crypto.randomUUID()
       return void server.mutate(selected.id, async () => {
-        await server.client.upload(selected.id, file, replacesDocumentId, key)
+        const controller = new AbortController()
+        try {
+          await server.client.upload(selected.id, file, replacesDocumentId, key, {
+            signal: controller.signal,
+            progress: (percent) => setTransfer({ name: file.name, percent, controller }),
+          })
+        } finally {
+          setTransfer(undefined)
+        }
         if (replacesDocumentId) server.excluded(selected.id).add(replacesDocumentId)
         setToast('서류가 등록되었습니다. 모든 서류를 올린 뒤 서류 검토를 실행해 주세요.')
       })
@@ -678,6 +692,14 @@ function Workspace({
             />
           </div>
         </header>
+        {transfer && (
+          <div className="bp-message bp-transfer">
+            <strong>{transfer.name}</strong>
+            <progress aria-label="서류 전송률" max={100} value={transfer.percent} />
+            <span>{transfer.percent < 100 ? '전송 중 ' + transfer.percent + '%' : '전송 완료 · 서버 확인 중'}</span>
+            <button onClick={() => transfer.controller.abort()}>전송 취소</button>
+          </div>
+        )}
         {live && server.mutationError && (
           <div className="bp-message" role="alert">
             {server.mutationError}
@@ -730,6 +752,18 @@ function Workspace({
                       void server.download((client) => client.attachment(selected.id, version, id), name)
                   : undefined
               }
+              loadPrevious={async (version) =>
+                live
+                  ? loadNotice(server.client, selected.id, server.excluded(selected.id), version)
+                  : current && demoSelection(current, version)
+              }
+              readPdf={async ({ doc, attachmentId, versionId }, signal) => {
+                if (!live && doc?.file) return doc.file
+                if (live && doc) return server.client.download(selected.id, doc.id, signal)
+                if (live && versionId && attachmentId)
+                  return server.client.attachment(selected.id, versionId, attachmentId, signal)
+                throw new ApiError(404)
+              }}
               upload={upload}
               remove={remove}
               startReview={live ? startReview : undefined}

@@ -102,6 +102,7 @@
   text-underline-offset: 3px;
 }
 .notice {
+  overflow-wrap: anywhere;
   border-top: 1px solid #e6e2f7;
   color: #68657d;
   padding: 9px 22px;

@@ -273,7 +273,7 @@ export function useServer(
       // The closure retains the same file and Idempotency-Key on transport failures.
       if (err instanceof ApiError && (err.status === 0 || err.status >= 500))
         setRepeat({ id: target, run: () => void mutate(target, action, remove) })
-      if (err instanceof ApiError && (err.status === 409 || err.status === 404)) refresh((i) => i + 1)
+      if (err instanceof ApiError && (err.status === 409 || err.status === 404 || err.code === 'UPLOAD_CANCELLED')) refresh((i) => i + 1)
     } finally {
       lock.current = false
       setBusy(false)

@@ -1,3 +1,9 @@
+import Attachments from './Attachments'
+import RevisionImpact from './RevisionImpact.tsx'
+import UploadBudget from './UploadBudget'
+import { validatePdf } from './uploadPolicy'
+import PdfDialog from './PdfDialog'
+import type { PreviewTarget } from '../model'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ChangeEvent, DragEvent, KeyboardEvent, ReactNode } from 'react'
 import {
@@ -215,8 +221,10 @@ function EvidenceDialog({
   close,
   notice,
   attachment,
+  preview,
   download,
-}: Pick<DetailProps, 'notice' | 'attachment' | 'download'> & { evidence: Evidence; close: () => void }) {
+  live,
+}: Pick<DetailProps, 'notice' | 'attachment' | 'download' | 'preview' | 'live'> & { evidence: Evidence; close: () => void }) {
   const doc = notice.documents.find((d) => d.id === evidence.documentId)
   const versionId = evidence.noticeVersionId ?? notice.versionId
   const id = evidence.attachmentId
@@ -256,6 +264,19 @@ function EvidenceDialog({
         <p className={styles.muted}>최종 판단 전 해당 문서의 전체 내용도 함께 확인해 주세요.</p>
       </div>
       <div className={styles.dialogFooter}>
+        {preview && /\.pdf$/i.test(evidence.file.trim()) &&
+          ((doc && (live || doc.file)) || (id && attachment && versionId)) && (
+            <button
+              className={styles.smallButton}
+              onClick={() => preview({
+                name: evidence.file, doc, attachmentId: id, versionId,
+                location: evidence.location, excerpt: evidence.excerpt,
+              })}
+            >
+              <FileSearch size={14} />
+              PDF에서 근거 보기
+            </button>
+          )}
         {doc && download && (
           <button className={styles.smallButton} onClick={() => download(doc)}>
             <Download size={14} />
@@ -665,10 +686,11 @@ function ChangeLinks({ change, notice, go }: Pick<DetailProps, 'notice' | 'go'> 
 }
 function Changes({
   notice,
+  loadPrevious,
   route,
   go,
   openEvidence,
-}: Pick<DetailProps, 'notice' | 'route' | 'go'> & { openEvidence: (evidence: Evidence) => void }) {
+}: Pick<DetailProps, 'notice' | 'route' | 'go' | 'loadPrevious'> & { openEvidence: (evidence: Evidence) => void }) {
   const [filter, setFilter] = useState<'all' | Change['category']>('all')
   const categories: Change['category'][] = ['요건 변경', '마감 변경', '첨부 변경']
   for (const extra of ['자격 변경', '재제출 안내', '일반 변경'] as const) {
@@ -700,6 +722,7 @@ function Changes({
           </div>
           <History size={20} className={styles.mutedIcon} />
         </div>
+        <RevisionImpact notice={notice} go={go} loadPrevious={loadPrevious} />
         {changes.length > 0 ? (
           <>
             {!changes.some((c) => c.toVersionId && c.toVersionId !== notice.versionId) && (
@@ -843,21 +866,34 @@ function Changes({
   )
 }
 
-function DownloadFile({ doc, download, live }: Pick<DetailProps, 'download' | 'live'> & { doc: Doc }) {
+function DownloadFile({ doc, download, preview, live }: Pick<DetailProps, 'download' | 'preview' | 'live'> & { doc: Doc }) {
   if (!download || (!live && !doc.file)) return null
   return (
-    <button
-      className={styles.smallButton}
-      aria-label={doc.name + ' 다운로드'}
-      onClick={() => download(doc)}
-    >
-      <Download size={14} />
-      다운로드
-    </button>
+    <>
+      {preview && /\.pdf$/i.test(doc.name.trim()) && (
+        <button
+          className={styles.smallButton}
+          aria-label={doc.name + ' 미리보기'}
+          onClick={() => preview({ name: doc.name, doc })}
+        >
+          <FileSearch size={14} />
+          미리보기
+        </button>
+      )}
+      <button
+        className={styles.smallButton}
+        aria-label={doc.name + ' 다운로드'}
+        onClick={() => download(doc)}
+      >
+        <Download size={14} />
+        다운로드
+      </button>
+    </>
   )
 }
 function DocumentRow({
   doc,
+  preview,
   download,
   live,
   busy,
@@ -867,6 +903,7 @@ function DocumentRow({
   go,
   openEvidence,
 }: {
+  preview?: DetailProps['preview']
   download?: DetailProps['download']
   live?: boolean
   busy?: boolean
@@ -919,7 +956,7 @@ function DocumentRow({
         </div>
       </div>
       <div className={styles.documentActions}>
-        <DownloadFile doc={doc} live={live} download={download} />
+        <DownloadFile preview={preview} doc={doc} live={live} download={download} />
         {!notice.historical &&
           (confirmDelete ? (
             <div className={styles.deleteConfirm}>
@@ -967,6 +1004,7 @@ function DocumentRow({
 }
 
 function Documents({
+  preview,
   live,
   busy,
   download,
@@ -976,14 +1014,35 @@ function Documents({
   remove,
   go,
   openEvidence,
-}: Pick<DetailProps, 'notice' | 'route' | 'upload' | 'remove' | 'go' | 'download' | 'busy' | 'live'> & {
+}: Pick<DetailProps, 'notice' | 'route' | 'upload' | 'remove' | 'go' | 'download' | 'preview' | 'busy' | 'live'> & {
   openEvidence: (evidence: Evidence) => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
   const uploadRef = useRef<HTMLDivElement>(null)
   const inputId = useId()
-  const [pending, setPending] = useState<File | null>(null)
+  const [pending, selectFile] = useState<File | null>(null)
   const [replacesId, setReplacesId] = useState<string | undefined>()
+  const [validation, setValidation] = useState<{
+    file: File
+    documents: Doc[]
+    replacesId?: string
+    error: string | null
+  }>()
+  function setPending(file: File | null) {
+    setValidation(undefined)
+    selectFile(file)
+  }
+  useEffect(() => {
+    if (!live || !pending) return
+    let stopped = false
+    const documents = notice.documents
+    void validatePdf(pending, documents, replacesId).then((error) => {
+      if (!stopped) setValidation({ file: pending, documents, replacesId, error })
+    })
+    return () => { stopped = true }
+  }, [live, pending, notice.documents, replacesId])
+  const checked = validation?.file === pending && validation?.documents === notice.documents &&
+    validation.replacesId === replacesId ? validation : undefined
   const [dragging, setDragging] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -991,7 +1050,8 @@ function Documents({
   const currentDocuments = currentDocs(notice.documents)
   const previousDocuments = notice.documents.filter((doc) => !currentDocuments.includes(doc))
   const target = currentDocuments.find((doc) => doc.id === replacesId)
-  const reviewing = busy || notice.phase === 'REVIEWING' || !!notice.historical
+  const missingDocuments = live && notice.unavailable?.includes('검토 서류')
+  const reviewing = missingDocuments || busy || notice.phase === 'REVIEWING' || !!notice.historical
   const [loadingExample, setLoadingExample] = useState(false)
   async function selectExample() {
     setError('')
@@ -1114,7 +1174,7 @@ function Documents({
                 id={inputId}
                 className={styles.srOnly}
                 type="file"
-                accept={live ? undefined : '.pdf,.hwp,.hwpx,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg'}
+                accept={live ? '.pdf,application/pdf' : '.pdf,.hwp,.hwpx,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg'}
                 onChange={handleInput}
                 disabled={reviewing}
                 aria-describedby={`${inputId}-help`}
@@ -1146,17 +1206,19 @@ function Documents({
                   )}
                 </span>
                 <strong>
-                  {busy
-                    ? '요청을 처리하고 있어요'
-                    : reviewing
-                      ? '추가한 서류를 재검토 중이에요'
-                      : '파일을 이곳에 놓거나 클릭해 주세요'}
+                  {missingDocuments
+                    ? '서류 목록을 다시 불러와 주세요'
+                    : busy
+                      ? '요청을 처리하고 있어요'
+                      : reviewing
+                        ? '추가한 서류를 재검토 중이에요'
+                        : '파일을 이곳에 놓거나 클릭해 주세요'}
                 </strong>
                 <span id={`${inputId}-help`}>
                   {busy
                     ? '잠시만 기다려 주세요.'
                     : live
-                      ? '한 번에 한 파일씩 추가하세요.'
+                      ? 'PDF만 가능 · 한 번에 한 파일 · 공고별 최대 300 MiB'
                       : reviewing
                         ? '검토가 끝나면 결과가 자동으로 바뀝니다.'
                         : 'PDF, HWP, HWPX, Word, Excel, 이미지 · 파일당 최대 20 MB'}
@@ -1183,6 +1245,12 @@ function Documents({
                     {loadingExample ? '예시 파일 준비 중…' : '예시 실적증명서 선택'}
                   </button>
                 )}
+              {live && !missingDocuments && (
+                <UploadBudget documents={notice.documents} replacesId={replacesId} pending={pending} />
+              )}
+              {checked?.error && (
+                <p role="alert" className={styles.uploadError}>{checked.error}</p>
+              )}
               {pending && (
                 <div className={styles.pendingFile}>
                   <FileText size={19} />
@@ -1201,7 +1269,7 @@ function Documents({
                   </button>
                   <button
                     className={styles.primaryButton}
-                    disabled={reviewing || (!!replacesId && !target)}
+                    disabled={reviewing || (!!replacesId && !target) || (live && checked?.error !== null)}
                     onClick={() => {
                       upload(pending, target?.id)
                       if (!live)
@@ -1269,7 +1337,7 @@ function Documents({
                       {doc ? (
                         <>
                           <span>{doc.name}</span>
-                          <DownloadFile doc={doc} live={live} download={download} />
+                          <DownloadFile preview={preview} doc={doc} live={live} download={download} />
                         </>
                       ) : (
                         <span>파일 정보 없음 · {id}</span>
@@ -1304,6 +1372,7 @@ function Documents({
                     key={doc.id}
                     live={live}
                     busy={reviewing}
+                    preview={preview}
                     download={download}
                     doc={doc}
                     notice={notice}
@@ -1343,7 +1412,7 @@ function Documents({
                       {fileSize(doc.size)} · {dateText(doc.uploadedAt)} 추가
                     </small>
                   </span>
-                  <DownloadFile doc={doc} live={live} download={download} />
+                  <DownloadFile preview={preview} doc={doc} live={live} download={download} />
                   <span className={styles.badge}>{live ? '제외' : '교체됨'}</span>
                 </div>
               ))}
@@ -1577,9 +1646,9 @@ function Submission({ notice, mark, go, live, busy }: DetailProps) {
 function sourceLink(url?: string | null) {
   return url && /^https?:\/\//i.test(url) ? url : undefined
 }
-function NoticeControls({ notice, attachment, selectVersion, untrack, busy }: DetailProps) {
+function NoticeControls({ notice, attachment, preview, selectVersion, untrack, busy }: DetailProps) {
   const [confirm, setConfirm] = useState(false)
-  const { versionId, versions, history, reviewId, attachments } = notice
+  const { versionId, versions, history, reviewId } = notice
   const latest = versions?.[0]
   const collectionIncomplete = !!notice.collectionStatus && notice.collectionStatus !== 'READY'
   return (
@@ -1661,36 +1730,7 @@ function NoticeControls({ notice, attachment, selectVersion, untrack, busy }: De
           )}
         </div>
       )}
-      {attachments?.length ? (
-        <details className={styles.sources}>
-          <summary>공고 첨부파일 {attachments.length}개</summary>
-          {attachments.map((file) => (
-            <div key={file.id} className={styles.noticeMeta}>
-              <span>{file.fileName}</span>
-              {sourceLink(file.sourceUrl) && (
-                <a
-                  href={sourceLink(file.sourceUrl)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={styles.textButton}
-                >
-                  원문
-                  <ArrowUpRight size={13} />
-                </a>
-              )}
-              {versionId && attachment && (
-                <button
-                  className={styles.smallButton}
-                  onClick={() => attachment(file.id, file.fileName, versionId)}
-                >
-                  <Download size={14} />
-                  다운로드
-                </button>
-              )}
-            </div>
-          ))}
-        </details>
-      ) : null}
+      <Attachments notice={notice} attachment={attachment} preview={preview} />
     </>
   )
 }
@@ -1698,6 +1738,7 @@ function NoticeControls({ notice, attachment, selectVersion, untrack, busy }: De
 function DetailContent(props: DetailProps) {
   const { notice, route, go, now } = props
   const tab = route.tab ?? 'checklist'
+  const [preview, setPreview] = useState<PreviewTarget>()
   const [evidence, setEvidence] = useState<Evidence | null>(null)
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const remaining = daysLeft(notice.deadline, now)
@@ -1826,7 +1867,7 @@ function DetailContent(props: DetailProps) {
             {notice.versionId && <span className={styles.versionTag}>내부 버전 V{notice.version}</span>}
             {notice.checklistStatus && <span>체크리스트 {stateLabels[notice.checklistStatus]}</span>}
           </div>
-          <NoticeControls {...props} />
+          <NoticeControls {...props} preview={props.readPdf && setPreview} />
         </div>
         <div className={styles.deadlineBlock}>
           <span>
@@ -1967,6 +2008,7 @@ function DetailContent(props: DetailProps) {
         )}
         {tab === 'changes' && (
           <Changes
+            loadPrevious={props.loadPrevious}
             key={route.itemId ?? 'all'}
             notice={notice}
             route={route}
@@ -1976,7 +2018,7 @@ function DetailContent(props: DetailProps) {
         )}
         {tab === 'documents' &&
           (notice.version > 0 && !collectionIncomplete && !reviewUnavailable ? (
-            <Documents {...props} openEvidence={setEvidence} />
+            <Documents {...props} preview={props.readPdf && setPreview} openEvidence={setEvidence} />
           ) : (
             <EmptyState title={reviewUnavailable ? '체크리스트를 준비하고 있어요' : '공고 수집 후 서류를 추가할 수 있어요'}>
               <p>공고 버전과 제출 요건을 확인한 뒤 다시 시도해 주세요.</p>
@@ -1984,7 +2026,17 @@ function DetailContent(props: DetailProps) {
           ))}
         {tab === 'submission' && <Submission {...props} />}
       </div>
-      {evidence && <EvidenceDialog {...props} evidence={evidence} close={() => setEvidence(null)} />}
+      {preview && props.readPdf && (
+        <PdfDialog target={preview} read={props.readPdf} close={() => setPreview(undefined)} />
+      )}
+      {evidence && (
+        <EvidenceDialog
+          {...props}
+          preview={props.readPdf && setPreview}
+          evidence={evidence}
+          close={() => setEvidence(null)}
+        />
+      )}
     </div>
   )
 }

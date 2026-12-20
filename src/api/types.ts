@@ -56,6 +56,8 @@ export interface ImportResult {
   failure?: Failure | null
 }
 export interface Attachment {
+  documentKind?: string | null
+  sourceSequence?: number | null
   id: string
   fileName: string
   sourceUrl?: string | null

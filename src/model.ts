@@ -35,6 +35,7 @@ export interface Evidence {
   documentId?: string
 }
 export interface Item {
+  previousItemId?: string | null
   id: string
   title: string
   status: Status
@@ -120,7 +121,18 @@ export interface ViewProps {
   route: Route
   now: string
 }
+export interface PreviewTarget {
+  name: string
+  attachmentId?: string
+  versionId?: string
+  doc?: Doc
+  location?: string
+  excerpt?: string
+}
 export interface DetailProps extends ViewProps {
+  readPdf?: (target: PreviewTarget, signal: AbortSignal) => Promise<Blob>
+  preview?: (target: PreviewTarget) => void
+  loadPrevious?: (versionId: string) => Promise<Notice | undefined>
   notice: Notice
   busy?: boolean
   untrack?: () => void
