@@ -4,11 +4,13 @@ import type {
   Checklist,
   Comparison,
   DocumentDto,
+  EmailAction,
   EmailVerificationSent,
   EmailVerificationToken,
   ImportResult,
   MarkAllReadResponse,
   NotificationDto,
+  NotificationEmail,
   NotificationPage,
   Page,
   Review,
@@ -36,6 +38,7 @@ const errors: Record<string, string> = {
   DOCUMENT_NOT_CURRENT: '이미 보완되었거나 삭제된 서류입니다. 최신 파일을 확인해 주세요.',
   CHECKLIST_NOT_READY: '체크리스트가 준비된 후에 실행할 수 있습니다.',
   NO_UPLOADED_DOCUMENTS: '검토할 서류가 없습니다. 먼저 서류를 업로드해 주세요.',
+  SUBMISSION_CHANGED: '공고 차수나 제출 상태가 변경됐어요. 최신 내용을 확인해 주세요.',
   OFFICIAL_REVISION_REQUIRED: '공식 차수가 확인되지 않았습니다.',
   RESOURCE_NOT_FOUND: '항목이 삭제되었거나 접근할 수 없습니다.',
   EMAIL_ALREADY_EXISTS: '이미 가입된 이메일입니다. 로그인해 주세요.',
@@ -82,6 +85,7 @@ const segment = (id: string) => {
   if (!id || id === '.' || id === '..') throw new ApiError(400)
   return encodeURIComponent(id)
 }
+const emailPath = (id: string) => '/notifications/' + segment(id) + '/email'
 const path = (id: string) => '/tracked-notices/' + segment(id)
 const json = (data: unknown, method = 'POST'): RequestInit => ({ method, body: JSON.stringify(data) })
 const query = (params: Record<string, string | undefined>) => {
@@ -271,11 +275,11 @@ export function createClient(
       collect((cursor) =>
         request<Page<Comparison>>(path(id) + '/changes' + query({ toVersionId, cursor })),
       ),
-    submissions: (id: string, noticeVersionId: string) =>
+    submissions: (id: string, noticeVersionId?: string) =>
       request<Submissions>(path(id) + '/submission-statuses' + query({ noticeVersionId })),
     mark: (id: string, unit: string, noticeVersionId: string, markedSubmitted: boolean) =>
       request<Pick<Submissions, 'noticeVersionId' | 'officialRevision'> & { item: Submission }>(
-        path(id) + '/submission-statuses/' + segment(unit),
+        path(id) + '/submission-statuses/' + segment(unit) + '?requireLatest=true',
         json({ noticeVersionId, markedSubmitted }, 'PUT'),
       ),
     notifications: (params?: { unreadOnly?: boolean; limit?: number; cursor?: string }) =>
@@ -287,6 +291,9 @@ export function createClient(
             cursor: params?.cursor,
           }),
       ),
+    notificationEmail: (id: string) => request<NotificationEmail>(emailPath(id)),
+    decideNotificationEmail: (id: string, action: EmailAction, revision: number) =>
+      request<NotificationEmail>(emailPath(id), json({ action, revision }, 'PATCH')),
     unreadNotificationCount: () => request<UnreadCountResponse>('/notifications/unread-count'),
     markNotificationRead: (id: string) =>
       request<NotificationDto>('/notifications/' + segment(id) + '/read', { method: 'PATCH' }),

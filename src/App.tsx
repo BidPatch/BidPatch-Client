@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Search,
   Bell,
+  Mail,
   ChevronRight,
   ListChecks,
   Files,
@@ -27,8 +28,11 @@ import {
   notificationBadge,
   notificationRoute,
 } from './api/notifications'
+import { saveSubmission } from './api/notices'
 import { useNotifications, type NotificationsController } from './api/useNotifications'
-import type { Session } from './api/types'
+import type { NotificationDto, Session } from './api/types'
+import { emailStatusLabel } from './api/notificationEmail'
+import EmailReview from './notifications/EmailReview'
 import { createDemo, completeDemo, demoSelection } from './demo'
 import AccountMenu, { LoginGate } from './auth/AccountMenu'
 import Lists from './lists/Lists'
@@ -71,6 +75,8 @@ function Dialog({
 } & Pick<ViewProps, 'go' | 'notices'>) {
   const ref = useRef<HTMLDialogElement>(null)
   const [query, setQuery] = useState('')
+  const [emailItem, setEmailItem] = useState<NotificationDto>()
+  const emailTrigger = useRef<HTMLButtonElement | null>(null)
   useEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
@@ -92,7 +98,7 @@ function Dialog({
     >
       <div className="bp-dialog-content">
         <div className="bp-dialog-title">
-          <h2 id="dialog-heading">{overlays[kind]}</h2>
+          <h2 id="dialog-heading">{emailItem ? '본인에게 보내는 보완 안내 메일' : overlays[kind]}</h2>
           <button className="bp-square" aria-label="닫기" onClick={close}>
             <X size={20} />
           </button>
@@ -124,8 +130,22 @@ function Dialog({
             {!matches.length && <p>일치하는 공고가 없습니다.</p>}
           </>
         )}
+        {emailItem && notifications && (
+          <EmailReview
+            item={emailItem}
+            request={notifications.email}
+            go={go}
+            back={() => {
+              setEmailItem(undefined)
+              requestAnimationFrame(() => {
+                if (emailTrigger.current?.isConnected) emailTrigger.current.focus()
+                else ref.current?.querySelector('input')?.focus()
+              })
+            }}
+          />
+        )}
         {kind === 'notifications' && live && notifications && (
-          <>
+          <div hidden={Boolean(emailItem)}>
             <div className="bp-notif-bar">
               <label className="bp-notif-filter">
                 <input
@@ -160,29 +180,45 @@ function Dialog({
                 {notifications.items.map((item) => {
                   const badge = notificationBadge(item.type)
                   return (
-                    <button
-                      type="button"
-                      key={item.id}
-                      className={`bp-result bp-notif-item${item.read ? '' : ' bp-notif-unread'}`}
-                      onClick={() => {
-                        void notifications.markRead(item.id)
-                        go(notificationRoute(item, notices))
-                      }}
-                    >
-                      <span className="bp-notif-content">
-                        <span className="bp-notif-head">
-                          <span className={`bp-notif-tag bp-notif-tag--${badge.tone}`}>
-                            {badge.label}
+                    <div key={item.id} className={`bp-notif-row${item.read ? '' : ' bp-notif-unread'}`}>
+                      <button
+                        type="button"
+                        className="bp-result bp-notif-item"
+                        onClick={() => {
+                          void notifications.markRead(item.id)
+                          go(notificationRoute(item, notices))
+                        }}
+                      >
+                        <span className="bp-notif-content">
+                          <span className="bp-notif-head">
+                            <span className={`bp-notif-tag bp-notif-tag--${badge.tone}`}>
+                              {badge.label}
+                            </span>
+                            <span className="bp-notif-title">{item.title}</span>
                           </span>
-                          <span className="bp-notif-title">{item.title}</span>
+                          <small>{item.body}</small>
+                          <small className="bp-notif-time">
+                            {formatNotificationTime(item.createdAt)}
+                          </small>
                         </span>
-                        <small>{item.body}</small>
-                        <small className="bp-notif-time">
-                          {formatNotificationTime(item.createdAt)}
-                        </small>
-                      </span>
-                      <ChevronRight size={18} />
-                    </button>
+                        <ChevronRight size={18} />
+                      </button>
+                      {item.type === 'AUTO_REVIEW_ACTION_REQUIRED' && item.emailStatus &&
+                        Object.hasOwn(emailStatusLabel, item.emailStatus) && (
+                        <button
+                          type="button"
+                          className="bp-notif-email"
+                          aria-label={`본인에게 보내는 보완 안내 메일 검토 · ${emailStatusLabel[item.emailStatus]} · ${item.body}`}
+                          onClick={(event) => {
+                            emailTrigger.current = event.currentTarget
+                            setEmailItem(item)
+                          }}
+                        >
+                          <span><Mail size={15} /> 메일 검토</span>
+                          <small>{emailStatusLabel[item.emailStatus]}</small>
+                        </button>
+                      )}
+                    </div>
                   )
                 })}
                 {notifications.nextCursor && (
@@ -197,7 +233,7 @@ function Dialog({
                 )}
               </div>
             )}
-          </>
+          </div>
         )}
         {kind === 'notifications' && !live && (
           <>
@@ -473,9 +509,9 @@ function Workspace({
     )
       return
     if (live) {
-      const versionId = selected.versionId
+      const { versionId, revision } = selected
       return void server.mutate(selected.id, async () => {
-        await server.client.mark(selected.id, code, versionId, submitted)
+        await saveSubmission(server.client, selected.id, versionId, revision, code, submitted)
         setToast(submitted ? '제출 완료 표시를 저장했습니다.' : '제출 표시를 해제했습니다.')
       })
     }

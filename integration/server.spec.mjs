@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { pending, preview, reminderEmail } from '../tests/emailFixture.mjs'
 const btn = (page, name) => page.getByRole('button', { name, exact: true })
 const tab = (page, name) => page.getByRole('tab', { name })
 const panel = (page) => page.locator('#notice-registration')
@@ -374,6 +375,7 @@ async function mock(page) {
             ],
       )
     if (p === '/tracked-notices/tr/submission-statuses/PROPOSAL') {
+      expect(url.searchParams.get('requireLatest')).toBe('true')
       expect(req.method()).toBe('PUT')
       expect(req.postDataJSON()).toEqual({ noticeVersionId: 'nv2', markedSubmitted: !state.marked })
       state.marked = !state.marked
@@ -962,6 +964,146 @@ test('내 계정에서 이메일 알림을 끄고 켜며, 마감 임박 알림�
   await expect(dialog).toContainText('마감 임박')
   await dialog.getByRole('button', { name: /입찰 마감이 24시간 안으로 다가왔습니다/ }).click()
   await expect(tab(page, '제출 표시')).toHaveAttribute('aria-selected', 'true')
+})
+
+// These mocked scenarios verify what the web client reads and writes. Alert
+// delivery counts for S07 and S08 must be measured independently in Spring.
+async function openEmail(page, responses) {
+  const state = await mock(page)
+  state.notifications = [{ ...reminderEmail }]
+  const calls = []
+  await page.route('**/api/v1/notifications/notification-1/email', async (route) => {
+    const req = route.request()
+    expect(req.headers().authorization).toBe('Bearer fixture-only')
+    calls.push(req.method() === 'GET' ? 'GET' : req.postDataJSON())
+    const next = await responses.shift()
+    if (typeof next === 'number') return route.fulfill({ status: next, json: {} })
+    state.notifications[0].emailStatus = next.status
+    return route.fulfill({ json: next })
+  })
+  await page.goto('./#/notices')
+  await signIn(page)
+  await btn(page, '알림').click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: /메일 검토/ }).click()
+  await expect(dialog).toHaveAccessibleName('본인에게 보내는 보완 안내 메일')
+  return { dialog, calls, state }
+}
+
+test('CP9 미리보기와 닫기·읽음 처리·근거 이동은 발송에 동의하지 않는다', async ({ page }) => {
+  const { dialog, calls, state } = await openEmail(page, [preview, preview])
+  await expect(dialog).toContainText('본인 · u***@example.com')
+  await expect(dialog).toContainText('발주기관이나 다른 사람에게는 보내지 않아요.')
+  await expect(btn(dialog, '발송 승인')).toHaveAccessibleDescription(/본인.*모의 발송.*실제 메일은 전송되지 않아요/)
+  await expect(dialog.getByRole('textbox')).toHaveCount(0)
+  await expect(dialog).toContainText('<자료 확인>')
+  await expect(dialog).toContainText('모의 발송')
+  await btn(dialog, '닫기').click()
+  expect(state.notifications[0].read).toBe(false)
+  await btn(page, '알림').click()
+  await btn(dialog, '모두 읽음').click()
+  await expect(btn(dialog, '모두 읽음')).toBeDisabled()
+  await dialog.getByRole('button', { name: /메일 검토/ }).click()
+  await btn(dialog, '관련 검토 보기').click()
+  await expect(page).toHaveURL(/versionId=nv2&reviewId=rev/)
+  expect(calls).toEqual(['GET', 'GET'])
+})
+
+test('CP9 승인 처리 중 중복 결정을 차단하고 유예 중 취소한 결과를 목록에 반영한다', async ({ page }) => {
+  const { promise, resolve } = Promise.withResolvers()
+  const { dialog, calls } = await openEmail(page, [preview, promise,
+    { ...preview, status: 'CANCELLED', revision: 2, allowedActions: [] }])
+  const approve = btn(dialog, '발송 승인')
+  await approve.click()
+  await expect(approve).toBeDisabled()
+  await expect(btn(dialog, '발송 거절')).toBeDisabled()
+  resolve({ ...pending, cancelUntil: new Date(Date.now() + 30000).toISOString() })
+  await btn(dialog, '발송 취소').click()
+  await expect(dialog).toContainText('발송을 취소했어요')
+  await expect(btn(dialog, '발송 취소')).toHaveCount(0)
+  await btn(dialog, '알림 목록').click()
+  await expect(dialog.getByRole('button', { name: /메일 검토/ })).toContainText('발송 취소됨')
+  expect(calls).toEqual(['GET', { action: 'APPROVE', revision: 0 }, { action: 'CANCEL', revision: 1 }])
+})
+
+test('CP9 거절은 해당 메일만 종료하며 알림을 지우지 않는다', async ({ page }) => {
+  const { dialog, calls } = await openEmail(page,
+    [preview, { ...preview, status: 'REJECTED', revision: 1, allowedActions: [] }])
+  await btn(dialog, '발송 거절').click()
+  await expect(dialog).toContainText('발송을 거절했어요')
+  await expect(btn(dialog, '발송 승인')).toHaveCount(0)
+  await btn(dialog, '알림 목록').click()
+  await expect(dialog).toContainText(reminderEmail.title)
+  await expect(dialog.getByRole('button', { name: /메일 검토/ })).toContainText('발송 거절')
+  expect(calls).toEqual(['GET', { action: 'REJECT', revision: 0 }])
+})
+
+test('CP9 취소 기한을 넘겨 도착한 승인 응답은 결정을 반복하지 않고 서버 상태를 다시 읽는다', async ({ page }) => {
+  const late = { ...pending, cancelUntil: new Date(Date.now() - 1000).toISOString() }
+  const { dialog, calls } = await openEmail(page, [preview, late, { ...late, allowedActions: [] }])
+  await btn(dialog, '발송 승인').click()
+  await expect(dialog).toContainText('지금은 취소할 수 없어요')
+  await expect(btn(dialog, '발송 취소')).toHaveCount(0)
+  expect(calls).toEqual(['GET', { action: 'APPROVE', revision: 0 }, 'GET'])
+})
+
+test('CP9 다른 탭에서 먼저 처리한 초안은 최신 상태로 복구하고 사라진 본문을 숨긴다', async ({ page }) => {
+  const { dialog, calls } = await openEmail(page,
+    [preview, 409, { ...preview, status: 'SENDING', revision: 2, allowedActions: [] }, 404])
+  await btn(dialog, '발송 승인').click()
+  await expect(dialog.getByRole('alert')).toContainText('상태가 바뀌어')
+  await expect(dialog).toContainText('발송을 시작해 취소할 수 없어요')
+  await expect(btn(dialog, '발송 취소')).toHaveCount(0)
+  await btn(dialog, '상태 새로고침').click()
+  await expect(dialog.getByRole('alert')).toContainText('확인할 수 있는 메일이 없어요')
+  await expect(dialog).not.toContainText(preview.maskedRecipient)
+  await btn(dialog, '알림 목록').click()
+  await expect(dialog.getByRole('button', { name: /메일 검토/ })).toHaveCount(0)
+  expect(calls).toEqual(['GET', { action: 'APPROVE', revision: 0 }, 'GET', 'GET'])
+})
+
+for (const marked of [false, true]) {
+  test(`CP9 S07 ${marked ? 'B' : 'A'} 제출 표시와 마감 알림 조회 결과를 함께 보여준다`, async ({ page }) => {
+    const state = await mock(page)
+    state.marked = marked
+    state.docs = [{ id: 'doc', fileName: 'proof.pdf', uploadedAt: at, sizeBytes: 123, mediaType: 'application/pdf' }]
+    state.reviewStarted = true
+    state.poll = 1
+    if (!marked) state.notifications = [{
+      ...reminderEmail, type: 'DEADLINE_APPROACHING', targetTab: 'SUBMISSION',
+      title: '마감까지 20시간 남았어요', body: '제안서 미제출 1건', emailStatus: null,
+    }]
+    await page.goto('./#/detail?id=tr&tab=submission')
+    await signIn(page)
+    await expect(page.getByRole('progressbar', { name: '직접 표시한 제출 단위' }))
+      .toHaveAttribute('aria-valuenow', marked ? '1' : '0')
+    await btn(page, '알림').click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText(marked ? '아직 도착한 알림이 없습니다.' : '마감까지 20시간')
+    await expect(dialog.getByRole('button', { name: /메일 검토/ })).toHaveCount(0)
+  })
+}
+
+test('CP9 저장 실패와 이전 차수에서의 재시도는 제출 완료를 남기지 않는다', async ({ page }) => {
+  const state = await mock(page)
+  let puts = 0
+  await page.route('**/submission-statuses/PROPOSAL?requireLatest=true', (route) => {
+    puts++
+    return route.fulfill({ status: 503, json: {} })
+  })
+  await page.goto('./#/detail?id=tr&tab=submission')
+  await signIn(page)
+  await btn(page, '제안서 제출 완료로 직접 표시').click()
+  await expect(btn(page, '같은 요청 다시 시도')).toBeVisible()
+  await expect(page.getByText('제출 완료 · 직접 표시')).toHaveCount(0)
+  state.notice.latestVersion = { ...version, id: 'nv3', officialRevision: '002' }
+  await page.route('**/submission-statuses', (route) => route.fulfill({
+    json: { noticeVersionId: 'nv3', officialRevision: '002', checklistStatus: 'READY', items: [] },
+  }))
+  await btn(page, '같은 요청 다시 시도').click()
+  await expect(page.getByRole('alert')).toContainText('공고 차수나 제출 상태가 변경됐어요')
+  expect(puts).toBe(1)
+  expect(state.marked).toBe(false)
 })
 
 test('이메일 인증 전 계정은 이메일 알림 설정을 바꿀 수 없다', async ({ page }) => {
