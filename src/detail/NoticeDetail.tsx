@@ -1550,6 +1550,11 @@ function Submission({ notice, mark, go, live, busy }: DetailProps) {
               ? '모든 단위에 제출 완료를 표시했어요. 실제 접수증도 확인해 주세요.'
               : '제출을 마친 단위만 완료로 표시해 주세요.'}
           </p>
+          {live && !notice.historical && done > 0 && done === notice.units.length && (
+            <p className={styles.smallNote}>
+              이번 차수에 보완할 항목이 없으면 마감 알림을 생략해요. 차수가 바뀌면 제출 여부를 다시 표시해 주세요.
+            </p>
+          )}
           <a className={styles.fullButton} href="https://www.g2b.go.kr/" target="_blank" rel="noreferrer">
             나라장터 열기
             <ArrowUpRight size={15} />

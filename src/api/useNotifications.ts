@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, type Client } from './client'
-import type { NotificationDto } from './types'
+import { reviewEmail, type EmailDecision } from './notificationEmail'
+import type { EmailStatus, NotificationDto } from './types'
 
 const PAGE_LIMIT = 25
 const IDLE_POLL_MS = 60_000
@@ -20,6 +21,7 @@ export interface NotificationsController {
   loadMore: () => Promise<void>
   markRead: (id: string) => Promise<void>
   markAllRead: () => Promise<void>
+  email: (item: NotificationDto, decision?: EmailDecision) => ReturnType<typeof reviewEmail>
 }
 
 export function useNotifications(
@@ -153,6 +155,29 @@ export function useNotifications(
     }
   }, [active, client, unreadOnly, nextCursor, loadingMore])
 
+  // Keep only the status in the inbox. Reopening while PATCH is in progress
+  // must not expose a second pair of decision buttons.
+  const emailRequests = useRef(new Map<string, ReturnType<typeof reviewEmail>>())
+  const email = useCallback(async (item: NotificationDto, decision?: EmailDecision) => {
+    const pending = emailRequests.current.get(item.id)
+    if (pending) return pending
+    const request = reviewEmail(client, item, decision)
+    emailRequests.current.set(item.id, request)
+    const updateStatus = (emailStatus: EmailStatus | null) => {
+      setItems((prev) => prev.map((row) => row.id === item.id ? { ...row, emailStatus } : row))
+    }
+    try {
+      const result = await request
+      updateStatus(result.email.status)
+      return result
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) updateStatus(null)
+      throw error
+    } finally {
+      emailRequests.current.delete(item.id)
+    }
+  }, [client])
+
   const markRead = useCallback(
     async (id: string) => {
       if (!active) return
@@ -214,5 +239,6 @@ export function useNotifications(
     loadMore,
     markRead,
     markAllRead,
+    email,
   }
 }

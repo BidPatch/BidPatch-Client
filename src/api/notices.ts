@@ -168,6 +168,33 @@ function mapChanges(rows: Comparison[], proof: (p: NoticeProof) => Evidence): Ch
   )
 }
 
+// A tab can stay open through a correction. Check the latest version before each
+// write (including manual retries) and never silently move the mark to a new one.
+export async function saveSubmission(
+  client: Pick<Client, 'submissions' | 'mark'>,
+  id: string,
+  versionId: string,
+  revision: string,
+  code: string,
+  submitted: boolean,
+) {
+  const current = await client.submissions(id)
+  if (
+    current.noticeVersionId !== versionId ||
+    current.officialRevision !== revision ||
+    current.checklistStatus !== 'READY' ||
+    !current.items.some((item) => item.unitCode === code)
+  ) throw new ApiError(409, 'SUBMISSION_CHANGED')
+
+  const saved = await client.mark(id, code, versionId, submitted)
+  if (
+    saved?.noticeVersionId !== versionId ||
+    saved.officialRevision !== revision ||
+    saved.item?.unitCode !== code ||
+    saved.item.markedSubmitted !== submitted
+  ) throw new ApiError(409, 'SUBMISSION_CHANGED')
+}
+
 export function submissionUnits(data: Submissions, version: Version) {
   if (!version.officialRevision || data.checklistStatus !== 'READY') return []
   if (data.noticeVersionId !== version.id || data.officialRevision !== version.officialRevision)

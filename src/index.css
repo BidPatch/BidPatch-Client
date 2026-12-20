@@ -336,7 +336,51 @@ button:disabled {
   display: flex;
   flex-direction: column;
 }
+.bp-notif-row {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.bp-notif-email {
+  flex: none;
+  margin-right: 8px;
+  border-radius: 9px;
+  padding: 8px 10px;
+  border: 1px solid #dbd4fb;
+  color: #5842c6;
+  background: white;
+  text-align: center;
+}
+.bp-notif-email:hover {
+  background: var(--lavender);
+}
+.bp-notif-email span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.bp-notif-email small {
+  font-size: 12px;
+  color: #626577;
+}
+@media (max-width: 450px) {
+  .bp-notif-row {
+    flex-wrap: wrap;
+  }
+  .bp-notif-email {
+    display: flex;
+    justify-content: space-between;
+    margin: 0 10px 10px;
+    width: calc(100% - 20px);
+  }
+}
 .bp-notif-item {
+  min-width: 0;
+  border-bottom: none;
   align-items: flex-start;
   text-align: left;
   border-radius: 10px;
