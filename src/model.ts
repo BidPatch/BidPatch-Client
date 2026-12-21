@@ -110,6 +110,7 @@ export interface Notice {
   phase: Phase
   items: Item[]
   changes: Change[]
+  documentLoadState?: 'LOADING' | 'READY' | 'FAILED'
   documents: Doc[]
   units: Unit[]
 }
@@ -140,6 +141,8 @@ export interface DetailProps extends ViewProps {
   attachment?: (id: string, name: string, versionId: string) => void
   selectVersion?: (id: string, reviewId?: string) => void
   upload: (file: File, replacesDocumentId?: string) => void
+  documentPending?: boolean
+  reloadDocuments?: () => void
   remove: (documentId: string) => void
   startReview?: () => void
   mark: (unitCode: string, submitted: boolean) => void

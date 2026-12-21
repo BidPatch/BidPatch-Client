@@ -3,7 +3,8 @@ import { currentDocs } from '../workflow.ts'
 
 export const MAX_BYTES = 300 * 1024 * 1024
 
-export function uploadBudget(documents: Doc[], replacesId?: string) {
+export function uploadBudget(documents: Doc[] | null, replacesId?: string) {
+  if (documents === null) return null
   const current = currentDocs(documents)
   const used = current.reduce((total, doc) => total + doc.size, 0)
   const target = current.find((doc) => doc.id === replacesId)
@@ -13,7 +14,7 @@ export function uploadBudget(documents: Doc[], replacesId?: string) {
 
 export async function validatePdf(
   file: File,
-  documents: Doc[],
+  documents: Doc[] | null,
   replacesId?: string,
 ): Promise<string | null> {
   if (file.name.length > 255) return '확장자를 포함해 파일 이름을 255자 이내로 줄여 주세요.'
@@ -22,7 +23,9 @@ export async function validatePdf(
     return '경로 없이 파일 이름과 .pdf 확장자를 입력해 주세요.'
   }
   if (file.size <= 5) return 'PDF 파일의 내용이 비어 있거나 손상됐어요. 다른 파일을 선택해 주세요.'
-  const { target, available } = uploadBudget(documents, replacesId)
+  const budget = uploadBudget(documents, replacesId)
+  if (!budget) return '서류 목록을 다시 불러온 뒤 파일을 선택해 주세요.'
+  const { target, available } = budget
   if (replacesId !== undefined && !target) {
     return '교체할 서류가 변경됐어요. 현재 서류 목록에서 다시 선택해 주세요.'
   }

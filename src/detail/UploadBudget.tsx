@@ -3,7 +3,7 @@ import { MAX_BYTES, uploadBudget } from './uploadPolicy'
 import styles from './UploadBudget.module.css'
 
 interface UploadBudgetProps {
-  documents: Doc[]
+  documents: Doc[] | null
   replacesId?: string
   pending: File | null
 }
@@ -15,7 +15,9 @@ function size(bytes: number) {
 }
 
 export default function UploadBudget({ documents, replacesId, pending }: UploadBudgetProps) {
-  const { used, target, available } = uploadBudget(documents, replacesId)
+  const budget = uploadBudget(documents, replacesId)
+  if (!budget) return <div role="status" className={styles.budget}>사용 용량 확인 불가</div>
+  const { used, target, available } = budget
   const remaining = available - (pending?.size ?? 0)
   return (
     <div className={styles.budget} aria-live="polite" aria-atomic="true">

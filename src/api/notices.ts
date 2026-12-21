@@ -57,6 +57,7 @@ export function summary(row: Tracked): Notice {
       : row.collectionStatus === 'READY' && version
         ? 'WAITING_FOR_CHECKLIST'
         : 'COLLECTING',
+    documentLoadState: 'LOADING',
     documents: [],
     changes: [],
     items: [],
@@ -314,6 +315,10 @@ async function readNotice(
     reviewDocumentIds: review.result?.documentIds,
     reviewCompletedAt: completed?.completedAt,
     reviewResultId: completed?.id,
+    // Only a complete document response can establish the available upload quota.
+    documentLoadState: files?.every((file) => Number.isSafeInteger(file.sizeBytes) && file.sizeBytes >= 0)
+      ? 'READY'
+      : 'FAILED',
     documents: docs,
     items: check ? mergeItems(check, review, docs, proof) : [],
     comparisons: comparisons.map(

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ChevronRight, Download, Minus, Plus, Search, X } from 'lucide-react'
 import type { PDFDocumentProxy, PDFDocumentLoadingTask, RenderTask } from 'pdfjs-dist'
-import type { TextItem } from 'pdfjs-dist/types/src/display/api'
+import type { TextContent, TextItem } from 'pdfjs-dist/types/src/display/api'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { DetailProps, PreviewTarget } from '../model'
 import { saveFile } from '../api/useServer'
@@ -12,6 +12,10 @@ interface Props {
   target: PreviewTarget
   read: NonNullable<DetailProps['readPdf']>
   close: () => void
+}
+
+function textRuns(content: TextContent) {
+  return content.items.filter((item): item is TextItem => 'str' in item && !!item.str)
 }
 
 export default function PdfDialog({ target, read, close }: Props) {
@@ -108,8 +112,7 @@ function Viewer({ pdf, target }: { pdf: PDFDocumentProxy; target: PreviewTarget 
     if (Number.isInteger(value) && value > 0 && value <= pdf.numPages) setPage(value)
   }
   async function findNext() {
-    const needle = normalizeText(query)
-    if (!needle || searching) return
+    if (!normalizeText(query) || searching) return
     const id = ++searchId.current
     setSearching(true)
     setMessage('')
@@ -120,11 +123,7 @@ function Viewer({ pdf, target }: { pdf: PDFDocumentProxy; target: PreviewTarget 
         if (id !== searchId.current) return
         const text = await candidate.getTextContent()
         if (id !== searchId.current) return
-        if (
-          normalizeText(text.items.map((item) => ('str' in item ? item.str : '')).join('')).includes(
-            needle,
-          )
-        ) {
+        if (matchingRuns(textRuns(text).map((item) => item.str), query).size) {
           setPage(n)
           setMessage(n === page ? '현재 쪽에만 일치하는 문구가 있어요.' : n + '쪽에서 찾았어요.')
           return
@@ -245,20 +244,18 @@ function Sheet({
       const text = await sheet.getTextContent().catch(() => undefined)
       if (!text || stopped) return
       setRuns(
-        text.items
-          .filter((item): item is TextItem => 'str' in item && !!item.str)
-          .map((item) => {
-            const [, , , , x, y] = item.transform
-            const [a, b] = viewport.convertToViewportPoint(x, y - item.height * 0.2)
-            const [c, d] = viewport.convertToViewportPoint(x + item.width, y + item.height * 0.86)
-            return {
-              str: item.str,
-              left: (Math.min(a, c) / viewport.width) * 100 + '%',
-              top: (Math.min(b, d) / viewport.height) * 100 + '%',
-              width: (Math.abs(a - c) / viewport.width) * 100 + '%',
-              height: (Math.abs(b - d) / viewport.height) * 100 + '%',
-            }
-          }),
+        textRuns(text).map((item) => {
+          const [, , , , x, y] = item.transform
+          const [a, b] = viewport.convertToViewportPoint(x, y - item.height * 0.2)
+          const [c, d] = viewport.convertToViewportPoint(x + item.width, y + item.height * 0.86)
+          return {
+            str: item.str,
+            left: (Math.min(a, c) / viewport.width) * 100 + '%',
+            top: (Math.min(b, d) / viewport.height) * 100 + '%',
+            width: (Math.abs(a - c) / viewport.width) * 100 + '%',
+            height: (Math.abs(b - d) / viewport.height) * 100 + '%',
+          }
+        }),
       )
     }
     void paint().catch(() => {

@@ -26,10 +26,23 @@ export function sendFile(
       clearTimeout(timer)
       signal.removeEventListener('abort', abort)
     }
-    xhr.upload.onprogress = (event) => {
+    let sent = false
+    const confirm = () => {
+      if (sent) return
+      sent = true
       resetTimeout()
-      if (event.lengthComputable && event.total) progress(Math.floor((event.loaded / event.total) * 100))
+      progress(100)
     }
+    xhr.upload.onprogress = (event) => {
+      if (sent) return
+      resetTimeout()
+      if (!event.lengthComputable || !event.total) return
+      if (event.loaded >= event.total) confirm()
+      else progress(Math.floor((event.loaded / event.total) * 100))
+    }
+    // load also fires when the browser cannot compute the multipart body length.
+    // loadend would incorrectly include an aborted upload.
+    xhr.upload.onload = confirm
     xhr.onloadend = cleanup
     xhr.onabort = xhr.onerror = () => reject(new Error('Upload interrupted'))
     xhr.onload = () => {

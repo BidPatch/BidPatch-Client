@@ -562,7 +562,10 @@ button:disabled {
   width: min(420px, calc(100% - 32px));
   box-shadow: 0 6px 32px #25244220;
 }
-.bp-transfer strong { width: 100%; overflow-wrap: anywhere; }
+.bp-transfer strong, .bp-upload-recovery strong { width: 100%; overflow-wrap: anywhere; }
+.bp-upload-recovery span { width: 100%; line-height: 1.6; word-break: keep-all; overflow-wrap: anywhere; }
+.bp-upload-recovery button { min-height: 36px; }
+.bp-upload-recovery button:disabled { opacity: .55; cursor: not-allowed; }
 .bp-transfer progress { flex: 1; min-width: 70px; accent-color: #5942bb; }
 .bp-message[role=alert] { background: #fff3eb; color: #853912; }
 .bp-message button { color: #5942bb; font-weight: 650; }

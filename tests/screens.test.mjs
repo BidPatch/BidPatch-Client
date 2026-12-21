@@ -160,6 +160,7 @@ test('detail tabs render on valid, unavailable and pending notice data', async (
     ...current,
     phase: 'NOT_REQUESTED',
     checklistStatus: 'READY',
+    documentLoadState: 'READY',
     items: current.items.map((item) => ({ ...item, unreviewed: true })),
   }
   const detailHtml = render(details, {
@@ -185,6 +186,39 @@ test('detail tabs render on valid, unavailable and pending notice data', async (
   assert.equal(formatExcerpt('유효기간: 2026-12-10 ~ 2028-12-\n09'), '유효기간: 2026-12-10 ~ 2028-12-09')
   assert.equal(formatExcerpt('항목 | 금액\n실적 | 3,000만원'), '항목 | 금액\n실적 | 3,000만원')
   assert.equal(formatExcerpt('1. 상주인력\n2. 비상연락망'), '1. 상주인력\n2. 비상연락망')
+})
+
+test('서류 조회 실패나 이전 전송 미확인 중에는 추가·교체·삭제·검토 실행을 막는다', async () => {
+  const details = await load('detail/NoticeDetail')
+  const current = initialNotices[0]
+  const show = (documentLoadState, documentPending) => render(details, {
+    route: { page: 'detail', id: current.id, tab: 'documents' },
+    live: true, documentPending, reloadDocuments() {}, startReview() {},
+    notice: { ...current, phase: 'NOT_REQUESTED', checklistStatus: 'READY', documentLoadState },
+  }).replace(/<svg.*?<\/svg>/g, '')
+  for (const html of [show('FAILED', false), show('READY', true)]) {
+    assert.match(html, /사용 용량 확인 불가/)
+    assert.match(html, /type="file"[^>]*disabled/)
+    assert.doesNotMatch(html, /남은 용량|서류 검토 실행<\/button>|첫 서류 추가하기/)
+  }
+  assert.match(show('FAILED', false), /서류 목록 다시 조회/)
+  const pending = show('READY', true)
+  assert.match(pending, /이전 전송 결과를 먼저 확인해 주세요/)
+  assert.match(pending, /<button[^>]*disabled[^>]*>교체<\/button>/)
+  assert.match(pending, /aria-label="[^"]+ 삭제"[^>]*disabled/)
+  const ready = show('READY', false)
+  assert.match(ready, /남은 용량/)
+  assert.match(ready, /서류 검토 실행<\/button>/)
+})
+
+test('첨부파일 종류·순번이 없으면 분류를 추측하지 않고 원래 순서와 검색을 유지한다', async () => {
+  const component = await load('detail/Attachments')
+  const attachments = ['제안요청서.pdf', '공고문.pdf', '붙임.hwp', '기타.pdf', '안내.xlsx']
+    .map((fileName, id) => ({ id: String(id), fileName, sourceUrl: null }))
+  const html = render(component, { notice: { ...initialNotices[0], attachments } })
+  assert.match(html, /첨부파일 검색/)
+  assert.doesNotMatch(html, /첨부파일 종류/)
+  assert.match(html, /제안요청서.pdf.*공고문.pdf.*붙임.hwp.*기타.pdf.*안내.xlsx/)
 })
 
 test('빈 목록과 기존 목록의 등록 영역, 예전 링크 및 직접 등록 결과', async () => {

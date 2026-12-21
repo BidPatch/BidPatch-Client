@@ -1007,6 +1007,9 @@ function Documents({
   preview,
   live,
   busy,
+  documentsReady,
+  documentPending,
+  reloadDocuments,
   download,
   notice,
   route,
@@ -1014,7 +1017,8 @@ function Documents({
   remove,
   go,
   openEvidence,
-}: Pick<DetailProps, 'notice' | 'route' | 'upload' | 'remove' | 'go' | 'download' | 'preview' | 'busy' | 'live'> & {
+}: DetailProps & {
+  documentsReady: boolean
   openEvidence: (evidence: Evidence) => void
 }) {
   const inputRef = useRef<HTMLInputElement>(null)
@@ -1022,6 +1026,7 @@ function Documents({
   const inputId = useId()
   const [pending, selectFile] = useState<File | null>(null)
   const [replacesId, setReplacesId] = useState<string | undefined>()
+  const budgetDocuments = documentsReady && !documentPending ? notice.documents : null
   const [validation, setValidation] = useState<{
     file: File
     documents: Doc[]
@@ -1033,25 +1038,24 @@ function Documents({
     selectFile(file)
   }
   useEffect(() => {
-    if (!live || !pending) return
+    if (!live || !pending || !budgetDocuments) return
     let stopped = false
-    const documents = notice.documents
-    void validatePdf(pending, documents, replacesId).then((error) => {
-      if (!stopped) setValidation({ file: pending, documents, replacesId, error })
+    void validatePdf(pending, budgetDocuments, replacesId).then((error) => {
+      if (!stopped) setValidation({ file: pending, documents: budgetDocuments, replacesId, error })
     })
     return () => { stopped = true }
-  }, [live, pending, notice.documents, replacesId])
-  const checked = validation?.file === pending && validation?.documents === notice.documents &&
+  }, [live, pending, budgetDocuments, replacesId])
+  const checked = validation?.file === pending && validation?.documents === budgetDocuments &&
     validation.replacesId === replacesId ? validation : undefined
   const [dragging, setDragging] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const item = notice.items.find((candidate) => candidate.id === route.itemId)
-  const currentDocuments = currentDocs(notice.documents)
-  const previousDocuments = notice.documents.filter((doc) => !currentDocuments.includes(doc))
+  const currentDocuments = documentsReady ? currentDocs(notice.documents) : []
+  const previousDocuments = documentsReady ? notice.documents.filter((doc) => !currentDocuments.includes(doc)) : []
   const target = currentDocuments.find((doc) => doc.id === replacesId)
-  const missingDocuments = live && notice.unavailable?.includes('검토 서류')
-  const reviewing = missingDocuments || busy || notice.phase === 'REVIEWING' || !!notice.historical
+  const reviewing = !budgetDocuments || busy || notice.phase === 'REVIEWING' || !!notice.historical
+  const canUpload = !reviewing && (!replacesId || !!target) && (!live || checked?.error === null)
   const [loadingExample, setLoadingExample] = useState(false)
   async function selectExample() {
     setError('')
@@ -1067,6 +1071,7 @@ function Documents({
     }
   }
   const collect = (files: FileList | null) => {
+    if (reviewing) return
     setError('')
     setMessage('')
     if (!files?.length) return
@@ -1097,7 +1102,7 @@ function Documents({
   const onDrop = (event: DragEvent<HTMLLabelElement>) => {
     event.preventDefault()
     setDragging(false)
-    if (!reviewing) collect(event.dataTransfer.files)
+    collect(event.dataTransfer.files)
   }
   const replace = (doc: Doc) => {
     if (reviewing) {
@@ -1199,20 +1204,24 @@ function Documents({
                 }}
               >
                 <span className={styles.uploadIcon}>
-                  {reviewing ? (
+                  {!budgetDocuments ? (
+                    <CircleAlert size={26} />
+                  ) : reviewing ? (
                     <LoaderCircle size={26} className={styles.spin} />
                   ) : (
                     <UploadCloud size={27} />
                   )}
                 </span>
                 <strong>
-                  {missingDocuments
-                    ? '서류 목록을 다시 불러와 주세요'
-                    : busy
-                      ? '요청을 처리하고 있어요'
-                      : reviewing
-                        ? '추가한 서류를 재검토 중이에요'
-                        : '파일을 이곳에 놓거나 클릭해 주세요'}
+                  {documentPending
+                    ? '이전 전송 결과를 먼저 확인해 주세요'
+                    : !documentsReady
+                      ? '서류 목록을 다시 불러와 주세요'
+                      : busy
+                        ? '요청을 처리하고 있어요'
+                        : reviewing
+                          ? '추가한 서류를 재검토 중이에요'
+                          : '파일을 이곳에 놓거나 클릭해 주세요'}
                 </strong>
                 <span id={`${inputId}-help`}>
                   {busy
@@ -1245,8 +1254,8 @@ function Documents({
                     {loadingExample ? '예시 파일 준비 중…' : '예시 실적증명서 선택'}
                   </button>
                 )}
-              {live && !missingDocuments && (
-                <UploadBudget documents={notice.documents} replacesId={replacesId} pending={pending} />
+              {live && (
+                <UploadBudget documents={budgetDocuments} replacesId={replacesId} pending={pending} />
               )}
               {checked?.error && (
                 <p role="alert" className={styles.uploadError}>{checked.error}</p>
@@ -1269,8 +1278,9 @@ function Documents({
                   </button>
                   <button
                     className={styles.primaryButton}
-                    disabled={reviewing || (!!replacesId && !target) || (live && checked?.error !== null)}
+                    disabled={!canUpload}
                     onClick={() => {
+                      if (!canUpload) return
                       upload(pending, target?.id)
                       if (!live)
                         setMessage(
@@ -1291,7 +1301,7 @@ function Documents({
                   </button>
                 </div>
               )}
-              {replacesId && !target && (
+              {documentsReady && replacesId && !target && (
                 <p role="alert" className={styles.uploadError}>
                   교체할 파일이 변경되었어요.{' '}
                   <button
@@ -1354,7 +1364,7 @@ function Documents({
           <div className={styles.cardHeading}>
             <div>
               <h2 id="documents-heading">
-                현재 검토 서류 <span className={styles.headingCount}>{currentDocuments.length}</span>
+                현재 검토 서류 {documentsReady && <span className={styles.headingCount}>{currentDocuments.length}</span>}
               </h2>
               <p>
                 {notice.historical
@@ -1363,7 +1373,15 @@ function Documents({
               </p>
             </div>
           </div>
-          {currentDocuments.length ? (
+          {!documentsReady ? (
+            <EmptyState icon={CircleAlert} title="서류 목록을 불러오지 못했어요">
+              {reloadDocuments && (
+                <button type="button" className={styles.textButton} disabled={busy} onClick={reloadDocuments}>
+                  서류 목록 다시 조회 <RefreshCw size={14} />
+                </button>
+              )}
+            </EmptyState>
+          ) : currentDocuments.length ? (
             <div className={styles.documentList}>
               {[...currentDocuments]
                 .sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt))
@@ -1383,12 +1401,16 @@ function Documents({
                   />
                 ))}
             </div>
+          ) : documentPending ? (
+            <EmptyState icon={FolderOpen} title="저장 결과 확인이 필요해요">
+              <p>저장한 서류가 목록에 늦게 나타날 수 있어요.</p>
+            </EmptyState>
           ) : (
             <EmptyState icon={FolderOpen} title="아직 추가한 서류가 없어요">
               {!notice.historical && (
                 <>
                   <p>필요한 증빙을 하나씩 추가해 검토를 시작하세요.</p>
-                  <button className={styles.textButton} onClick={() => inputRef.current?.click()}>
+                  <button className={styles.textButton} disabled={reviewing} onClick={() => inputRef.current?.click()}>
                     첫 서류 추가하기 <ArrowRight size={14} />
                   </button>
                 </>
@@ -1742,10 +1764,11 @@ function DetailContent(props: DetailProps) {
   const [evidence, setEvidence] = useState<Evidence | null>(null)
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([])
   const remaining = daysLeft(notice.deadline, now)
-  const documentCount = currentDocs(notice.documents).length
+  const documentsReady = !props.live || notice.documentLoadState === 'READY'
+  const documentsSettled = documentsReady && !props.documentPending
+  const documentCount = documentsReady ? currentDocs(notice.documents).length : undefined
   const collectionIncomplete = !!notice.collectionStatus && notice.collectionStatus !== 'READY'
   const previousCollection = collectionIncomplete && !!notice.versionId
-  const reviewUnavailable = notice.phase === 'WAITING_FOR_CHECKLIST' && !notice.checklistStatus
   const pending =
     notice.phase === 'READY' || (!props.live && notice.phase === 'REVIEWING')
       ? notice.items.filter((item) => !item.unreviewed && item.status !== 'MET').length
@@ -1760,12 +1783,13 @@ function DetailContent(props: DetailProps) {
   const canStartReview =
     Boolean(props.startReview) &&
     !notice.historical &&
+    documentsSettled &&
     !notice.unavailable?.includes('검토 결과') &&
     notice.checklistStatus === 'READY' &&
-    documentCount > 0 &&
+    documentCount !== undefined && documentCount > 0 &&
     (notice.phase === 'NOT_REQUESTED' || notice.phase === 'FAILED')
   const phaseContent =
-    notice.phase === 'NO_UPLOADS'
+    documentsSettled && notice.phase === 'NO_UPLOADS'
       ? {
           title: '검토할 서류가 없어요',
           text: props.live
@@ -1773,7 +1797,7 @@ function DetailContent(props: DetailProps) {
             : '검토 서류 탭에서 증빙 파일을 추가하면 서류 검토가 시작됩니다.',
           icon: FilePlus2,
         }
-      : notice.phase === 'NOT_REQUESTED'
+      : documentsSettled && notice.phase === 'NOT_REQUESTED'
         ? {
             title: '서류 검토를 시작할 수 있어요',
             text: `현재 검토 서류 ${documentCount}건을 공고 요건과 대조해 검토할 수 있어요.`,
@@ -1986,7 +2010,7 @@ function DetailContent(props: DetailProps) {
             {label}
             {id === 'checklist' && pending > 0 && <span>{pending}</span>}
             {id === 'changes' && notice.changes.length > 0 && <span>{notice.changes.length}</span>}
-            {id === 'documents' && <span>{documentCount}</span>}
+            {id === 'documents' && documentsReady && <span>{documentCount}</span>}
           </button>
         ))}
       </div>
@@ -2017,10 +2041,10 @@ function DetailContent(props: DetailProps) {
           />
         )}
         {tab === 'documents' &&
-          (notice.version > 0 && !collectionIncomplete && !reviewUnavailable ? (
-            <Documents {...props} preview={props.readPdf && setPreview} openEvidence={setEvidence} />
+          (notice.version > 0 && !collectionIncomplete ? (
+            <Documents {...props} documentsReady={documentsReady} preview={props.readPdf && setPreview} openEvidence={setEvidence} />
           ) : (
-            <EmptyState title={reviewUnavailable ? '체크리스트를 준비하고 있어요' : '공고 수집 후 서류를 추가할 수 있어요'}>
+            <EmptyState title="공고 수집 후 서류를 추가할 수 있어요">
               <p>공고 버전과 제출 요건을 확인한 뒤 다시 시도해 주세요.</p>
             </EmptyState>
           ))}
