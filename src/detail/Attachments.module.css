@@ -1,0 +1,86 @@
+.panel { margin-top: 13px; font-size: 13px; }
+.panel summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 30px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--purple);
+  font-weight: 600;
+  border-radius: 5px;
+}
+.panel summary::-webkit-details-marker { display: none; }
+.panel[open] summary svg:last-child { transform: rotate(180deg); }
+.body {
+  container: attachments / inline-size;
+  margin-top: 7px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fafafd;
+}
+.tools, .actions, .meta, .empty {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12px;
+}
+.tools, .empty { padding: 12px 14px; color: #656876; }
+.tools { border-bottom: 1px solid var(--line); }
+.tools label, .tools select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 34px;
+  border: 1px solid #e1e1ea;
+  background: white;
+  border-radius: 7px;
+  padding: 0 9px;
+}
+.tools label { display: flex; flex: 1 1 140px; align-items: center; gap: 6px; }
+.tools label:focus-within { outline: 2px solid #a99bea; }
+.tools input { width: 100%; min-width: 0; padding: 6px 0; border: none; outline: none; }
+.tools select { color: var(--ink); cursor: pointer; }
+.tools span { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.body ul { list-style: none; margin: 0; padding: 0; }
+.body li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 14px;
+}
+.body li + li { border-top: 1px solid var(--line); }
+.copy { min-width: 0; overflow-wrap: anywhere; }
+.copy strong { font-weight: 600; }
+.meta { margin-top: 5px; }
+.kind { padding: 2px 7px; border-radius: 5px; background: #eeeff5; color: #585c6e; }
+.proof, .actions button, .actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.proof { color: #287357; }
+.actions { gap: 6px; }
+.actions:empty { display: none; }
+.actions button, .actions a, .empty button {
+  color: #6349c8;
+  min-height: 32px;
+  white-space: nowrap;
+  font-weight: 550;
+}
+.actions button { border: 1px solid #e4e0f2; border-radius: 7px; background: white; padding: 5px 9px; }
+.actions button:hover { background: var(--lavender); }
+.actions a { padding: 4px; }
+.actions a:hover, .empty button:hover { text-decoration: underline; }
+@container attachments (max-width: 490px) {
+  .body li { grid-template-columns: minmax(0, 1fr); }
+  .tools, .body li, .empty { padding: 11px; }
+  .actions button, .actions a { min-height: 36px; }
+}
+@container attachments (max-width: 320px) {
+  .tools label { flex-basis: 100%; }
+  .tools select { flex: 1; }
+}

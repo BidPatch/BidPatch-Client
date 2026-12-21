@@ -57,6 +57,7 @@ export function summary(row: Tracked): Notice {
       : row.collectionStatus === 'READY' && version
         ? 'WAITING_FOR_CHECKLIST'
         : 'COLLECTING',
+    documentLoadState: 'LOADING',
     documents: [],
     changes: [],
     items: [],
@@ -110,7 +111,7 @@ export function mergeItems(
     review.status === 'READY' ? result?.items.map((item) => [item.checklistItemId, item]) : [],
   )
   return check.checklist.items.map(
-    ({ id, title, evidence, previousItemId: _previous, ...requirement }) => {
+    ({ id, title, evidence, previousItemId, ...requirement }) => {
       const finding = findings.get(id)
       const noticeEvidenceList = (
         finding?.noticeEvidence?.length ? finding.noticeEvidence : evidence
@@ -122,6 +123,7 @@ export function mergeItems(
       return {
         id,
         title,
+        previousItemId,
         requirement: { ...requirement, requiredDocuments: requirement.requiredDocuments ?? [] },
         unreviewed: !finding,
         status:
@@ -340,6 +342,10 @@ async function readNotice(
     reviewDocumentIds: review.result?.documentIds,
     reviewCompletedAt: completed?.completedAt,
     reviewResultId: completed?.id,
+    // Only a complete document response can establish the available upload quota.
+    documentLoadState: files?.every((file) => Number.isSafeInteger(file.sizeBytes) && file.sizeBytes >= 0)
+      ? 'READY'
+      : 'FAILED',
     documents: docs,
     items: check ? mergeItems(check, review, docs, proof) : [],
     comparisons: comparisons.map(

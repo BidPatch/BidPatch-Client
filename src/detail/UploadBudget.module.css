@@ -1,0 +1,26 @@
+.budget {
+  margin-block: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: #606372;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.row + .row {
+  margin-top: 6px;
+}
+.row strong {
+  font-weight: 650;
+}
+.preview {
+  color: #5941c8;
+}
+.excess {
+  color: #a0394b;
+}

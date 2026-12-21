@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { test, expect } from '@playwright/test'
 import { pending, preview, reminderEmail } from '../tests/emailFixture.mjs'
 const btn = (page, name) => page.getByRole('button', { name, exact: true })
@@ -270,7 +271,11 @@ async function mock(page) {
       return json({
         noticeVersionId: id,
         status: 'READY',
-        checklist: { id: 'cl', noticeVersionId: id, items: [checklist] },
+        checklist: {
+          id: 'cl',
+          noticeVersionId: id,
+          items: [{ ...checklist, previousItemId: !past && state.compare ? 'cli' : null }],
+        },
       })
     if (p === '/tracked-notices/tr/documents' && req.method() === 'POST') {
       const key = req.headers()['idempotency-key']
@@ -301,7 +306,7 @@ async function mock(page) {
       p === '/tracked-notices/tr/versions/nv2/attachments/att/download' ||
       p === '/tracked-notices/tr/documents/doc/download'
     ) {
-      return route.fulfill({ status: 200, contentType: 'application/pdf', body: 'fixture file' })
+      return route.fulfill({ status: 200, contentType: 'application/pdf', body: state.pdf ?? 'fixture file' })
     }
     if (p === '/tracked-notices/tr/review-results' && req.method() === 'POST') {
       expect(state.docs.length).toBeGreaterThan(0)
@@ -337,7 +342,7 @@ async function mock(page) {
                 items: [
                   {
                     checklistItemId: 'cli',
-                    status: 'SATISFIED',
+                    status: !past && state.compare ? 'NEEDS_UPDATE' : 'SATISFIED',
                     reason: '검토한 서류에 근거가 있습니다.',
                     nextAction: '확인 완료',
                     noticeEvidence: [evidence],
@@ -420,6 +425,48 @@ test('대시보드를 열어 둔 동안 공고 목록을 재조회하지 않고 
   await btn(page, '새로고침').click()
   await expect(details).toContainText('정정된 용역')
   expect(state.listReads).toBe(reads + 1)
+  expect(state.reviewStarts).toBe(0)
+})
+
+test('상세 조회 실패 시 잔여 용량을 숨기고 복구 후 300 MiB 서류의 교체만 허용한다', async ({ page }) => {
+  const state = await mock(page)
+  state.docs = [{ id: 'doc', fileName: 'proof.pdf', sizeBytes: 300 * 1024 * 1024, uploadedAt: at, isCurrent: true }]
+  await page.route('**/tracked-notices/tr', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 })
+  await page.goto('./#/detail?id=tr&tab=documents')
+  await signIn(page)
+  const input = page.locator('input[type=file]')
+  await expect(page.getByText('사용 용량 확인 불가')).toBeVisible()
+  await expect(page.getByText(/남은 용량/)).toHaveCount(0)
+  await expect(page.getByText('아직 추가한 서류가 없어요')).toHaveCount(0)
+  await expect(input).toBeDisabled()
+  await btn(page, '서류 목록 다시 조회').click()
+  await expect(page.getByText('남은 용량 0 B')).toBeVisible()
+  const file = { name: 'new.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') }
+  await input.setInputFiles(file)
+  await expect(page.getByText(/공고별 서류 용량은 총 300 MiB/)).toBeVisible()
+  await expect(btn(page, '서류 추가')).toBeDisabled()
+  const chooser = page.waitForEvent('filechooser')
+  await btn(page, '교체').click()
+  await (await chooser).setFiles(file)
+  await expect(page.getByText('교체할 서류 300 MiB 제외')).toBeVisible()
+  await expect(btn(page, '서류 교체')).toBeEnabled()
+  expect(state.posted).toHaveLength(0)
+})
+
+test('서류만 조회 실패하면 추가·검토를 막고 실제 빈 목록을 받았을 때 용량을 복구한다', async ({ page }) => {
+  const state = await mock(page)
+  state.unavailable = ['documents']
+  state.docs = [{ id: 'doc', fileName: 'proof.pdf', sizeBytes: 12, uploadedAt: at, isCurrent: true }]
+  await page.goto('./#/detail?id=tr&tab=documents')
+  await signIn(page)
+  await expect(page.getByText('사용 용량 확인 불가')).toBeVisible()
+  await expect(btn(page, '서류 검토 실행')).toHaveCount(0)
+  await expect(page.locator('input[type=file]')).toBeDisabled()
+  state.unavailable = []
+  state.docs = []
+  await btn(page, '서류 목록 다시 조회').click()
+  await expect(page.getByText('남은 용량 300 MiB')).toBeVisible()
+  await expect(btn(page, '첫 서류 추가하기')).toBeEnabled()
   expect(state.reviewStarts).toBe(0)
 })
 
@@ -521,7 +568,7 @@ test('인증, 업로드 재시도, 검토 갱신과 이력, 차수별 제출 표
   await tab(page, /검토 서류/).click()
   await page
     .locator('input[type=file]')
-    .setInputFiles({ name: 'proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('fixture') })
+    .setInputFiles({ name: 'proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7 fixture') })
   await btn(page, '서류 추가').click()
   await btn(page, '같은 요청 다시 시도').click()
   await expect(page.getByText('서류 검토를 시작할 수 있어요')).toBeVisible()
@@ -1115,4 +1162,277 @@ test('이메일 인증 전 계정은 이메일 알림 설정을 바꿀 수 없�
   const account = page.getByRole('dialog', { name: '내 계정' })
   await expect(account.getByRole('checkbox', { name: '이메일 알림 받기' })).toBeDisabled()
   await expect(account).toContainText('이메일 인증을 마친 계정만')
+})
+
+test('잘못된 PDF는 전송하지 않고 전송 취소 뒤 서류를 다시 조회한다', async ({ page }) => {
+  const state = await mock(page)
+  await page.goto('./#/detail?id=tr&tab=documents')
+  await signIn(page)
+  const input = page.locator('input[type=file]')
+  await expect(input).toHaveAttribute('accept', '.pdf,application/pdf')
+  await input.setInputFiles({
+    name: 'a.docx',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from('example'),
+  })
+  await expect(page.getByText(/PDF 파일.*만 업로드할 수 있어요/)).toBeVisible()
+  await input.setInputFiles({
+    name: 'bad.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('not a pdf'),
+  })
+  await expect(page.getByText(/파일 내용이 PDF 형식이 아니에요/)).toBeVisible()
+  await expect(btn(page, '서류 추가')).toBeDisabled()
+  expect(state.posted).toHaveLength(0)
+  await input.setInputFiles({
+    name: 'ok.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.5'),
+  })
+  const hold = Promise.withResolvers()
+  // Hold a real XHR before its response, with a deterministic partial upload even on loopback.
+  await page.evaluate(() => {
+    const send = XMLHttpRequest.prototype.send
+    XMLHttpRequest.prototype.send = function (body) {
+      const partial = new ProgressEvent('progress', { lengthComputable: true, loaded: 1, total: 4 })
+      for (const type of ['progress', 'load']) {
+        this.upload.addEventListener(type, (event) => {
+          if (event !== partial) event.stopImmediatePropagation()
+        }, true)
+      }
+      send.call(this, body)
+      this.upload.dispatchEvent(partial)
+    }
+  })
+  const keys = []
+  await page.route('**/tracked-notices/tr/documents', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    keys.push(route.request().headers()['idempotency-key'])
+    await hold.promise
+    await route.abort().catch(() => {})
+  })
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/documents'))
+  await btn(page, '서류 추가').click()
+  await sent
+  const progress = page.getByRole('progressbar', { name: '서류 전송률' })
+  await expect(progress).toBeVisible()
+  await expect(progress).toHaveAttribute('value', '25')
+  const refresh = page.waitForRequest((r) => r.method() === 'GET' && r.url().endsWith('/documents'))
+  await btn(page, '전송 취소').click()
+  hold.resolve()
+  await expect(page.getByText(/전송 요청을 취소했습니다/)).toBeVisible()
+  await refresh
+  await expect(input).toBeDisabled()
+  await expect(btn(page, '같은 요청 다시 시도')).toBeEnabled()
+  const recheck = page.waitForRequest((r) => r.method() === 'GET' && r.url().endsWith('/documents'))
+  await btn(page, '목록 다시 확인').click()
+  await recheck
+  await expect(btn(page, '같은 요청 다시 시도')).toBeEnabled()
+  await btn(page, '확인 종료').click()
+  await expect(btn(page, '같은 요청 다시 시도')).toHaveCount(0)
+  await expect(input).toBeEnabled()
+  expect(keys).toHaveLength(1)
+  expect(keys[0]).toBeTruthy()
+  expect(state.reviewStarts).toBe(0)
+})
+
+const proofFile = { name: 'proof.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7 proof') }
+
+test('전송 완료 뒤 취소를 막고, 응답 유실 후 늦게 저장된 파일은 같은 키로 한 번만 등록한다', async ({ page, baseURL }) => {
+  // Fulfilling the upload via a Playwright route can omit the native XHR upload events.
+  // Use a loopback endpoint for this POST only. All other API calls still use mock().
+  const { createServer } = await import('node:http')
+  const requests = []
+  const saved = new Map()
+  const state = await mock(page)
+  function commit(key) {
+    if (!saved.has(key)) {
+      const doc = {
+        id: 'doc-' + saved.size, fileName: proofFile.name, sizeBytes: proofFile.buffer.length,
+        mediaType: proofFile.mimeType, uploadedAt: at, isCurrent: true, replacesDocumentId: null,
+      }
+      saved.set(key, doc)
+      state.docs.push(doc)
+    }
+    return saved.get(key)
+  }
+  const server = createServer(async (req, res) => {
+    if (req.method !== 'POST' || req.url !== '/api/v1/tracked-notices/tr/documents') {
+      res.writeHead(404).end()
+      return
+    }
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const key = req.headers['idempotency-key']
+    requests.push({ key, body: Buffer.concat(chunks), res })
+    if (requests.length === 1) return
+    res.writeHead(201, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ document: commit(key) }))
+  })
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+  try {
+    const origin = 'http://127.0.0.1:' + server.address().port
+    await page.route(origin + '/**', async (route) => {
+      const path = new URL(route.request().url()).pathname
+      if (path.startsWith('/api/')) return route.fallback()
+      const asset = new URL(baseURL)
+      asset.pathname = path
+      return route.fulfill({ response: await route.fetch({ url: asset.href }) })
+    })
+    await page.route('**/tracked-notices/tr/documents', (route) =>
+      route.request().method() === 'POST' ? route.continue() : route.fallback(),
+    )
+    await page.goto(origin + '/#/detail?id=tr&tab=documents')
+    await signIn(page)
+    // A transport retry need not correspond to a second application-level send().
+    await page.evaluate(() => {
+      const send = XMLHttpRequest.prototype.send
+      window.__uploadSends = 0
+      XMLHttpRequest.prototype.send = function (body) {
+        if (body instanceof FormData && body.get('file') instanceof File) window.__uploadSends++
+        return send.call(this, body)
+      }
+    })
+    async function checkPosts(stage, expected) {
+      const xhrSends = await page.evaluate(() => window.__uploadSends)
+      const counts = { xhrSends, serverPosts: requests.length, storedDocuments: state.docs.length }
+      await test.info().attach(stage, { body: JSON.stringify(counts), contentType: 'application/json' })
+      expect(counts).toEqual(expected)
+    }
+    const input = page.locator('input[type=file]')
+    await input.setInputFiles(proofFile)
+    await btn(page, '서류 추가').click()
+    await expect.poll(() => requests.length).toBe(1)
+    const first = requests[0]
+    expect(first.key).toBeTruthy()
+    expect(first.body.includes(proofFile.buffer)).toBe(true)
+    await expect(page.getByText('전송 완료 · 서버 확인 중')).toBeVisible()
+    await expect(btn(page, '전송 취소').and(page.locator(':enabled'))).toHaveCount(0)
+
+    const lookup = page.waitForResponse((r) => r.request().method() === 'GET' && r.url().endsWith('/documents'))
+    // Send the headers before dropping the receipt. Destroying a connection before any
+    // response bytes arrive can cause the browser to replay the POST on a new socket.
+    first.res.writeHead(201, {
+      'Content-Type': 'application/json',
+      'Content-Length': 128,
+      Connection: 'close',
+    }).end('{"document":')
+    const initial = await lookup
+    await checkPosts('first-lookup', { xhrSends: 1, serverPosts: 1, storedDocuments: 0 })
+    expect((await initial.json()).items).toEqual([])
+    commit(first.key)
+    await expect(btn(page, 'proof.pdf 다운로드')).toBeVisible({ timeout: 8000 })
+    await expect(input).toBeDisabled()
+    // A separate operation must not discard this notice's pending retry key.
+    await tab(page, /제출 표시/).click()
+    await btn(page, '제안서 제출 완료로 직접 표시').click()
+    await expect(btn(page, '제안서 제출 완료 표시 해제')).toBeEnabled()
+    await tab(page, /검토 서류/).click()
+    await checkPosts('before-retry', { xhrSends: 1, serverPosts: 1, storedDocuments: 1 })
+    await btn(page, '같은 요청 다시 시도').click()
+    await expect(btn(page, '서류 검토 실행')).toBeEnabled()
+    await expect(input).toBeEnabled()
+    await checkPosts('after-retry', { xhrSends: 2, serverPosts: 2, storedDocuments: 1 })
+    expect(requests.map((r) => r.key)).toEqual([first.key, first.key])
+    expect(requests[1].body.includes(proofFile.buffer)).toBe(true)
+    expect(state.docs).toHaveLength(1)
+    await expect(page.getByRole('heading', { name: /현재 검토 서류/ })).toContainText('1')
+  } finally {
+    server.closeAllConnections()
+    server.close()
+  }
+})
+
+test('업로드 성공 뒤 상세 조회만 실패하면 파일을 다시 보내지 않고 목록만 복구한다', async ({ page }) => {
+  const state = await mock(page)
+  state.retries = 1 // Accept the first upload.
+  await page.goto('./#/detail?id=tr&tab=documents')
+  await signIn(page)
+  const input = page.locator('input[type=file]')
+  await input.setInputFiles(proofFile)
+  await page.route('**/tracked-notices/tr', (route) => route.fulfill({ status: 503, json: {} }), { times: 1 })
+  await btn(page, '서류 추가').click()
+  await expect(btn(page, '다시 불러오기')).toBeVisible()
+  await expect(input).toBeDisabled()
+  await expect(btn(page, '같은 요청 다시 시도')).toHaveCount(0)
+  await btn(page, '다시 불러오기').click()
+  await expect(btn(page, 'proof.pdf 다운로드')).toBeVisible()
+  await expect(input).toBeEnabled()
+  expect(state.posted).toHaveLength(1)
+  expect(state.reviewStarts).toBe(0)
+})
+
+for (const font of ['기본 글꼴', 'Pretendard']) {
+  test(`첨부 순서와 종류로 찾아 모바일에서 근거가 있는 PDF 쪽을 연다 · ${font}`, async ({ page, context }) => {
+    await checkMobilePdf(page, context, font)
+  })
+}
+
+async function checkMobilePdf(page, context, font) {
+  const state = await mock(page)
+  const sample = await context.newPage()
+  await sample.setContent('<p style="break-after:page">First</p><p style="break-after:page">Second</p><p>실적 2건 이상</p>')
+  if (font === 'Pretendard') {
+    const file = new URL(import.meta.resolve('pretendard/dist/web/static/woff2/Pretendard-Regular.woff2'))
+    const source = readFileSync(file).toString('base64')
+    await sample.addStyleTag({ content: `
+      @font-face { font-family: Sample; src: url(data:font/woff2;base64,${source}) }
+      p { font-family: Sample }
+    ` })
+    await sample.evaluate(async () => { await document.fonts.load('16px Sample', '실적 2건 이상') })
+  }
+  await sample.evaluate(async () => { await document.fonts.ready })
+  state.pdf = await sample.pdf()
+  await sample.close()
+  state.notice.latestVersion.attachments = [
+    { id: 'form', fileName: '서식.hwp', documentKind: 'FORM', sourceSequence: 2 },
+    { id: 'att', fileName: '요청서.pdf', documentKind: 'RFP', sourceSequence: 1 },
+  ]
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('./#/detail?id=tr')
+  await signIn(page)
+  await page.getByText('공고 첨부파일 2개').click()
+  await expect(page.locator('details li').first()).toContainText('요청서.pdf')
+  await expect(page.getByText('요건 1개 근거')).toBeVisible()
+  await page.getByLabel('첨부파일 종류').selectOption({ label: '서식' })
+  await expect(btn(page, '미리보기')).toHaveCount(0)
+  await page.getByLabel('첨부파일 종류').selectOption('')
+  await page.getByLabel('첨부파일 검색').fill('요청서')
+  await expect(btn(page, '미리보기')).toBeVisible()
+  await expect(page.getByText('서식.hwp')).toHaveCount(0)
+  await page
+    .getByRole('button', { name: /요청서.pdf.*근거 발췌/ })
+    .first()
+    .click()
+  await btn(page, 'PDF에서 근거 보기').click()
+  const dialog = page.getByRole('dialog', { name: 'PDF 미리보기' })
+  await expect(dialog.locator('canvas[aria-label="3쪽"]')).toBeVisible()
+  await expect(dialog.getByLabel('PDF 문구 검색')).toHaveValue('실적 2건 이상')
+  await expect(dialog.locator('mark').first()).toBeVisible()
+  await btn(dialog, '이전 쪽').click()
+  await expect(dialog.locator('canvas[aria-label="2쪽"]')).toBeVisible()
+  await expect(dialog.locator('mark')).toHaveCount(0)
+  await dialog.getByLabel('PDF 문구 검색').fill('실적２건')
+  await btn(dialog, '다음 찾기').click()
+  await expect(dialog.locator('canvas[aria-label="3쪽"]')).toBeVisible()
+  await expect(dialog.locator('mark').first()).toBeVisible()
+  await btn(dialog, '미리보기 닫기').click()
+  await btn(page, '근거 창 닫기').click()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
+}
+
+test('완료된 두 버전의 이전 요건 ID를 따라 서버 검토 결과를 비교한다', async ({ page }) => {
+  const state = await mock(page)
+  state.docs = [{ id: 'doc', fileName: 'proof.pdf', sizeBytes: 123, uploadedAt: at, isCurrent: true }]
+  state.compare = true
+  state.reviewStarted = true
+  state.poll = 1
+  await page.goto('./#/detail?id=tr&tab=changes')
+  await signIn(page)
+  await btn(page, '정정 전후 검토 결과 비교').click()
+  await expect(page.getByText('충족 → 보완 필요')).toBeVisible()
+  await expect(page.getByText('두 검토에 같은 서류를 사용했습니다.')).toBeVisible()
+  expect(state.reviewStarts).toBe(0)
+  await btn(page, '이전 요건 보기').click()
+  await expect(page.getByLabel('공고 버전')).toHaveValue('nv1')
 })

@@ -6,11 +6,14 @@ import type { Session } from './types'
 import { ApiError, baseUrl, createClient, type Client } from './client'
 import { inProgress, loadCurrentNotice, loadNotice, summary } from './notices'
 import { createReviewFollowUp } from './calendarRefresh'
+import { sendDocument, type DocumentUpload, type PendingUpload, type Transfer } from './documentUpload'
 import { appNow } from './demoClock'
 
 const message = (error: unknown) =>
   error instanceof ApiError ? error.message : '서버 응답을 확인하지 못했습니다.'
 type SavedView = { key: string; data?: Notice; error?: string }
+type ChangeKind = 'submission' | 'documents' | 'untrack'
+type RetryAction = { id: string; kind: ChangeKind; action: () => Promise<unknown> }
 
 export function saveFile(blob: Blob, name: string) {
   const link = document.createElement('a')
@@ -86,8 +89,15 @@ export function useServer(
   const current = notices?.find((row) => row.id === id)
   const isPast = versionId && versionId !== current?.versionId
   const key = current && (isPast || reviewId) ? JSON.stringify([id, versionId, reviewId]) : ''
-  const [retryAction, setRepeat] = useState<{ id: string; run: () => void }>()
+  const [retryAction, setRepeat] = useState<RetryAction>()
   const [mutationError, setMutationError] = useState('')
+  const [transfer, setTransfer] = useState<Transfer>()
+  // Owned by this signed-in workspace. Switching tabs or saving an unrelated
+  // submission must not drop the original file or its idempotency key.
+  const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([])
+  const pendingUpload = !key && route.page === 'detail'
+    ? pendingUploads.find((item) => item.request.id === id)
+    : undefined
 
   useEffect(() => {
     if (!session) return
@@ -161,13 +171,14 @@ export function useServer(
               rows[index] = await loadCurrentNotice(client, row.id, excluded(row.id))
             } catch (err) {
               failed = true
-              rows[index] = { ...row, phase: 'FAILED', failure: message(err) }
+              rows[index] = { ...row, documentLoadState: 'FAILED', phase: 'FAILED', failure: message(err) }
             }
           }
         }
         await Promise.all([worker(), worker()])
         if (!active()) return
         setNotices(rows)
+        setPendingUploads((items) => items.filter((item) => rows.some((n) => n.id === item.request.id)))
         setListFailed(false)
         setError(
           failed ? '일부 공고 정보를 불러오지 못했습니다. 집계에서 빠진 항목이 있을 수 있습니다.' : '',
@@ -175,6 +186,7 @@ export function useServer(
       } catch (err) {
         if (active()) {
           setListFailed(true)
+          setNotices((rows) => rows?.map((n) => ({ ...n, documentLoadState: 'FAILED' })))
           setError(message(err))
         }
       } finally {
@@ -203,6 +215,7 @@ export function useServer(
           next[index] = {
             ...n,
             refreshFailed: true,
+            documentLoadState: 'FAILED',
             phase: 'FAILED',
             failure: message(err),
             comparisonStatus: 'FAILED',
@@ -218,6 +231,32 @@ export function useServer(
       clearTimeout(timer)
     }
   }, [notices, busy, refreshing, client, generation, reviewFollowUp])
+
+  // mutate already reloads once. Only check for late commits twice more while
+  // the affected notice is open. Never replay a POST from a timer.
+  useEffect(() => {
+    if (!pendingUpload || pendingUpload.checks >= 2 || busy || refreshing || !current) return
+    let stopped = false
+    const timer = setTimeout(async () => {
+      try {
+        const files = await client.documents(current.id)
+        if (stopped) return
+        const ids = new Set(current.documents.map((doc) => doc.id))
+        if (current.documentLoadState !== 'READY' || files.length !== ids.size ||
+          files.some((doc) => !ids.has(doc.id))) queueReload()
+      } catch {
+        if (stopped) return
+        setNotices((rows) => rows?.map((n) => n.id === current.id
+          ? { ...n, documentLoadState: 'FAILED' } : n))
+      }
+      setPendingUploads((items) => items.map((item) => item === pendingUpload
+        ? { ...item, checks: item.checks + 1 } : item))
+    }, pendingUpload.checks === 0 ? 1000 : 2000)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [pendingUpload, busy, refreshing, current, client, queueReload])
 
   const ready = !!notices
   useEffect(() => {
@@ -241,28 +280,31 @@ export function useServer(
     }
   }, [key, id, versionId, reviewId, session, client, generation, ready])
 
-  async function mutate(target: string, action: () => Promise<unknown>, remove = false) {
+  async function mutate(target: string, action: () => Promise<unknown>, kind: ChangeKind = 'submission') {
     if (lock.current || refreshing || !session || lifetime.signal.aborted) return
+    if (kind === 'documents' && (target !== current?.id || current.documentLoadState !== 'READY' || key)) return
     lock.current = true
     setBusy(true)
     setMutationError('')
     setRepeat(undefined)
     try {
       await action()
-      if (remove) {
+      if (kind === 'untrack') {
         if (registration?.highlightId === target) registration.setInput('')
         setArchive(undefined)
+        setPendingUploads((items) => items.filter((item) => item.request.id !== target))
         setNotices((rows) => rows?.filter((n) => n.id !== target))
       } else {
         try {
           const fresh = await loadCurrentNotice(client, target, excluded(target))
           setNotices((rows) => rows?.map((n) => (n.id === target ? fresh : n)))
         } catch (err) {
-          setError('변경 내용을 저장했지만 최신 데이터를 가져오지 못했습니다. ' + message(err))
+          setError('최신 공고와 서류 목록을 가져오지 못했습니다. ' + message(err))
           setNotices((rows) =>
             rows?.map((n) =>
               n.id === target
-                ? { ...n, refreshFailed: true, phase: 'FAILED', items: [], units: [], documents: [], failure: message(err) }
+                ? { ...n, refreshFailed: true, documentLoadState: 'FAILED', phase: 'FAILED',
+                    items: [], units: [], documents: [], failure: message(err) }
                 : n,
             ),
           )
@@ -270,13 +312,50 @@ export function useServer(
       }
     } catch (err) {
       setMutationError(message(err))
-      // The closure retains the same file and Idempotency-Key on transport failures.
+      // Uncertain uploads have their own per-notice recovery path.
       if (err instanceof ApiError && (err.status === 0 || err.status >= 500))
-        setRepeat({ id: target, run: () => void mutate(target, action, remove) })
-      if (err instanceof ApiError && (err.status === 409 || err.status === 404)) refresh((i) => i + 1)
+        setRepeat({ id: target, action, kind })
+      if (err instanceof ApiError && (err.status === 409 || err.status === 404)) {
+        // A conflicting key or retired replacement cannot be recovered by replay.
+        if (kind === 'documents') {
+          setPendingUploads((items) => items.filter((item) => item.request.id !== target))
+          setNotices((rows) => rows?.map((n) => n.id === target
+            ? { ...n, documentLoadState: 'LOADING' } : n))
+        }
+        refresh((i) => i + 1)
+      }
     } finally {
       lock.current = false
       setBusy(false)
+    }
+  }
+
+  function dismissUpload() {
+    if (pendingUpload && !lock.current)
+      setPendingUploads((items) => items.filter((item) => item !== pendingUpload))
+  }
+
+  async function upload(request: DocumentUpload) {
+    if (key || current?.id !== request.id || current.documentLoadState !== 'READY' ||
+      (pendingUpload && pendingUpload.request !== request) || lock.current || refreshing) return false
+    let saved = false
+    try {
+      await mutate(request.id, async () => {
+        const uncertain = await sendDocument(client, request, setTransfer)
+        setPendingUploads((items) => {
+          const rest = items.filter((item) => item.request.id !== request.id)
+          return uncertain ? [...rest, uncertain] : rest
+        })
+        if (uncertain) {
+          setTransfer(undefined)
+          return
+        }
+        if (request.replacesId) excluded(request.id).add(request.replacesId)
+        saved = true
+      }, 'documents')
+      return saved
+    } finally {
+      setTransfer(undefined)
     }
   }
 
@@ -331,6 +410,10 @@ export function useServer(
     pending: !notices ? !error : !!key && !selected && !archiveError,
     error: archiveError || error,
     mutationError,
+    transfer,
+    pendingUpload,
+    upload,
+    dismissUpload,
     excluded,
     mutate,
     download,
@@ -338,8 +421,10 @@ export function useServer(
       setMutationError('')
       setRepeat(undefined)
     },
-    repeat:
-      !refreshing && !selected?.historical && retryAction?.id === id ? retryAction?.run : undefined,
+    repeat: retryAction && !refreshing && !busy && !selected?.historical && retryAction.id === id &&
+      (retryAction.kind !== 'documents' || (!pendingUpload && selected?.documentLoadState === 'READY'))
+      ? () => void mutate(retryAction.id, retryAction.action, retryAction.kind)
+      : undefined,
     ready,
   }
 }

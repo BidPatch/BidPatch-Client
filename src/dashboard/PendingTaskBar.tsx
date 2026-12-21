@@ -1,4 +1,6 @@
-import { ArrowRight, ClipboardList, Info } from 'lucide-react'
+import { isUrgent, tasksFor } from '../lists/listModel'
+import { dateText } from '../data'
+import { ArrowRight, ClipboardList, Clock3, Info } from 'lucide-react'
 import type { ViewProps } from '../model'
 import { pastActiveDeadline } from './calendarModel'
 import s from './Dashboard.module.css'
@@ -11,6 +13,9 @@ type Props = Pick<ViewProps, 'notices' | 'go' | 'now'> & {
 
 export default function PendingTaskBar({ notices, go, now, supplementCount, checkCount, unavailable }: Props) {
   const total = supplementCount + checkCount
+  const next = tasksFor(notices)
+    .filter(({ notice, deadline }) => isUrgent({ status: notice.status, deadline }, now))
+    .sort((a, b) => Date.parse(a.deadline!) - Date.parse(b.deadline!))[0]
   const overdue = notices.filter((n) => pastActiveDeadline(n, now)).length
   const failed = notices.filter((n) => n.phase === 'FAILED' &&
     (n.checklistStatus === 'FAILED' || !n.unavailable?.includes('검토 결과'))).length
@@ -46,6 +51,17 @@ export default function PendingTaskBar({ notices, go, now, supplementCount, chec
         </span>
         <span className={s.seeAll}>전체 보기 <ArrowRight size={16} /></span>
       </button>
+      {next && (
+        <div className={s.notice}>
+          <Clock3 size={15} aria-hidden="true" />
+          <span>가장 가까운 마감 {dateText(next.deadline)} · {next.item.title}</span>
+          <button onClick={() => go({
+            page: 'detail', id: next.notice.id, tab: 'checklist', itemId: next.item.id,
+          })}>
+            요건 바로 보기
+          </button>
+        </div>
+      )}
       {notes.length > 0 && (
         <div className={s.notice} role="status">
           <Info size={15} />

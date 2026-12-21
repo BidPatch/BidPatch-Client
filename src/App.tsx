@@ -22,6 +22,8 @@ import {
 } from 'lucide-react'
 import Dashboard from './dashboard/Dashboard'
 import { api, ApiError, live } from './api/client'
+import type { DocumentUpload } from './api/documentUpload'
+import { loadNotice } from './api/notices'
 import { saveFile, useServer } from './api/useServer'
 import {
   formatNotificationTime,
@@ -361,6 +363,7 @@ function Workspace({
   const [menu, setMenu] = useState(false)
   const [compact, setCompact] = useState(false)
   const [alertDot, setAlertDot] = useState(true)
+  const { transfer, pendingUpload } = server
   const [toast, setToast] = useState('')
   const timers = useRef(new Map<string, number>())
   const main = useRef<HTMLElement>(null)
@@ -452,8 +455,12 @@ function Workspace({
     )
     setToast('모의 검토 중 · 파일은 외부로 전송되지 않습니다.')
   }
+  const documentsBlocked = live && (selected?.documentLoadState !== 'READY' || !!pendingUpload || server.busy)
+  async function sendUpload(request: DocumentUpload) {
+    if (await server.upload(request)) setToast('서류가 저장되었습니다.')
+  }
   function upload(file: File, replacesDocumentId?: string) {
-    if (!selected || selected.historical) return
+    if (!selected || selected.historical || documentsBlocked) return
     if (
       replacesDocumentId &&
       !currentDocs(selected.documents).some((d) => d.id === replacesDocumentId)
@@ -462,12 +469,7 @@ function Workspace({
       return
     }
     if (live) {
-      const key = crypto.randomUUID()
-      return void server.mutate(selected.id, async () => {
-        await server.client.upload(selected.id, file, replacesDocumentId, key)
-        if (replacesDocumentId) server.excluded(selected.id).add(replacesDocumentId)
-        setToast('서류가 등록되었습니다. 모든 서류를 올린 뒤 서류 검토를 실행해 주세요.')
-      })
+      return void sendUpload({ id: selected.id, file, replacesId: replacesDocumentId, key: crypto.randomUUID() })
     }
     const next = {
       id: crypto.randomUUID(),
@@ -480,16 +482,16 @@ function Workspace({
     review(selected, replaceDocument(selected.documents, next))
   }
   function remove(id: string) {
-    if (!selected || selected.historical) return
+    if (!selected || selected.historical || documentsBlocked) return
     if (live)
       return void server.mutate(selected.id, async () => {
         await server.client.remove(selected.id, id)
         setToast('서류를 삭제했습니다.')
-      })
+      }, 'documents')
     review(selected, deleteDocument(selected.documents, id))
   }
   function startReview() {
-    if (!live || !selected || selected.historical || selected.checklistStatus !== 'READY') return
+    if (!live || !selected || selected.historical || documentsBlocked || selected.checklistStatus !== 'READY') return
     return void server.mutate(selected.id, async () => {
       const started = await server.client.startReview(selected.id)
       setToast(
@@ -497,7 +499,7 @@ function Workspace({
           ? '이미 완료된 검토 결과가 있습니다.'
           : '서류 검토를 시작했습니다.',
       )
-    })
+    }, 'documents')
   }
   function mark(code: string, submitted: boolean) {
     if (
@@ -535,7 +537,7 @@ function Workspace({
           await server.client.untrack(selected.id)
           done()
         },
-        true,
+        'untrack',
       )
     clearTimeout(timers.current.get(selected.id))
     setNotices((all) => all.filter((n) => n.id !== selected.id))
@@ -714,10 +716,40 @@ function Workspace({
             />
           </div>
         </header>
+        {transfer && (
+          <div className="bp-message bp-transfer" role="status">
+            <strong>{transfer.name}</strong>
+            <progress aria-label="서류 전송률" max={100} value={transfer.phase === 'UPLOADING' ? transfer.percent : 100} />
+            {transfer.phase === 'UPLOADING' ? (
+              <>
+                <span>전송 중 {transfer.percent}%</span>
+                <button onClick={transfer.cancel}>전송 취소</button>
+              </>
+            ) : (
+              <span>{transfer.phase === 'CONFIRMING' ? '전송 완료 · 서버 확인 중' : '저장 완료 · 목록 갱신 중'}</span>
+            )}
+          </div>
+        )}
+        {pendingUpload && !transfer && (
+          <div className="bp-message bp-upload-recovery" role="alert">
+            <strong>{pendingUpload.request.file.name} · 저장 결과 미확인</strong>
+            <span>
+              {pendingUpload.cancelled && '전송 요청을 취소했습니다. '}
+              서버에 이미 저장됐을 수 있어요. 목록을 확인하고, 파일이 없으면 같은 요청으로 다시 전송하세요.
+              확인을 종료하면 이 요청을 다시 시도할 수 없어요.
+            </span>
+            <button disabled={server.busy} onClick={server.retry}>목록 다시 확인</button>
+            <button disabled={server.busy || selected?.documentLoadState !== 'READY'}
+              onClick={() => void sendUpload(pendingUpload.request)}>같은 요청 다시 시도</button>
+            <button disabled={server.busy} onClick={server.dismissUpload}>확인 종료</button>
+          </div>
+        )}
         {live && server.mutationError && (
           <div className="bp-message" role="alert">
             {server.mutationError}
-            {server.repeat && <button onClick={server.repeat}>같은 요청 다시 시도</button>}
+            {server.repeat && <button onClick={server.repeat}>
+              {pendingUpload ? '실패한 작업 다시 시도' : '같은 요청 다시 시도'}
+            </button>}
             <button onClick={server.dismiss}>닫기</button>
           </div>
         )}
@@ -746,6 +778,8 @@ function Workspace({
               {...view}
               notice={selected}
               busy={live && server.busy}
+              documentPending={!!pendingUpload}
+              reloadDocuments={live ? server.retry : undefined}
               untrack={untrack}
               selectVersion={(id, reviewId) =>
                 go({
@@ -766,6 +800,18 @@ function Workspace({
                       void server.download((client) => client.attachment(selected.id, version, id), name)
                   : undefined
               }
+              loadPrevious={async (version) =>
+                live
+                  ? loadNotice(server.client, selected.id, server.excluded(selected.id), version)
+                  : current && demoSelection(current, version)
+              }
+              readPdf={async ({ doc, attachmentId, versionId }, signal) => {
+                if (!live && doc?.file) return doc.file
+                if (live && doc) return server.client.download(selected.id, doc.id, signal)
+                if (live && versionId && attachmentId)
+                  return server.client.attachment(selected.id, versionId, attachmentId, signal)
+                throw new ApiError(404)
+              }}
               upload={upload}
               remove={remove}
               startReview={live ? startReview : undefined}
