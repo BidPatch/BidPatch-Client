@@ -5,13 +5,11 @@ import type {
   Checklist,
   Comparison,
   DocumentDto,
-  EmailAction,
   EmailVerificationSent,
   EmailVerificationToken,
   ImportResult,
   MarkAllReadResponse,
   NotificationDto,
-  NotificationEmail,
   NotificationPage,
   Page,
   Review,
@@ -87,7 +85,6 @@ const segment = (id: string) => {
   if (!id || id === '.' || id === '..') throw new ApiError(400)
   return encodeURIComponent(id)
 }
-const emailPath = (id: string) => '/notifications/' + segment(id) + '/email'
 const path = (id: string) => '/tracked-notices/' + segment(id)
 const json = (data: unknown, method = 'POST'): RequestInit => ({ method, body: JSON.stringify(data) })
 const query = (params: Record<string, string | undefined>) => {
@@ -305,9 +302,6 @@ export function createClient(
             cursor: params?.cursor,
           }),
       ),
-    notificationEmail: (id: string) => request<NotificationEmail>(emailPath(id)),
-    decideNotificationEmail: (id: string, action: EmailAction, revision: number) =>
-      request<NotificationEmail>(emailPath(id), json({ action, revision }, 'PATCH')),
     unreadNotificationCount: () => request<UnreadCountResponse>('/notifications/unread-count'),
     markNotificationRead: (id: string) =>
       request<NotificationDto>('/notifications/' + segment(id) + '/read', { method: 'PATCH' }),

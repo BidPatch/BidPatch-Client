@@ -1,12 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createClient } from '../src/api/client.ts'
-import { emailActions, reviewEmail } from '../src/api/notificationEmail.ts'
+import { notificationRoute } from '../src/api/notifications.ts'
 import { saveSubmission } from '../src/api/notices.ts'
-import { reminderEmail as item, preview, pending } from './emailFixture.mjs'
+import { reminderEmail } from './emailFixture.mjs'
 
 const client = createClient('/api/v1', 'fixture')
-const path = '/api/v1/notifications/notification-1/email'
 
 function mock(t, ...responses) {
   const calls = []
@@ -20,66 +19,22 @@ function mock(t, ...responses) {
   return calls
 }
 
-test('보완 메일은 열람과 결정 요청을 분리하고 승인한 revision으로만 취소한다', async (t) => {
-  const cancelled = { ...preview, status: 'CANCELLED', revision: 2, allowedActions: [] }
-  const calls = mock(t, preview, pending, cancelled)
-  const first = await reviewEmail(client, item)
-  assert.deepEqual(calls, [[path, 'GET', undefined]])
-  const accepted = await reviewEmail(client, item, { action: 'APPROVE', preview: first.email })
-  assert.deepEqual(emailActions(accepted.email), ['CANCEL'])
-  const last = await reviewEmail(client, item, { action: 'CANCEL', preview: accepted.email })
-  assert.deepEqual(last.email, cancelled)
-  assert.deepEqual(calls.slice(1), [
-    [path, 'PATCH', { action: 'APPROVE', revision: 0 }],
-    [path, 'PATCH', { action: 'CANCEL', revision: 1 }],
-  ])
-})
-
-test('거절된 초안, 재시도, 발송 중, 발송 종료에는 추가 동작이 없다', async (t) => {
-  const calls = mock(t, { ...preview, status: 'REJECTED', revision: 1, allowedActions: [] })
-  const result = await reviewEmail(client, item, { action: 'REJECT', preview })
-  assert.equal(result.email.status, 'REJECTED')
-  assert.deepEqual(calls, [[path, 'PATCH', { action: 'REJECT', revision: 0 }]])
-  for (const status of ['CANCELLED', 'SENDING', 'SENT', 'FAILED', 'SKIPPED', 'REJECTED']) {
-    assert.deepEqual(emailActions({ ...pending, status }), [])
+test('보완 알림은 구 응답에서도 목록과 읽음만 요청하고 현재 추적 상태로 이동한다', async (t) => {
+  for (const item of [reminderEmail, { ...reminderEmail, emailStatus: 'WAITING_APPROVAL' }]) {
+    const read = { ...item, read: true, readAt: '2026-12-18T06:05:00Z' }
+    const calls = mock(t, { items: [item], unreadCount: 1, nextCursor: null }, read)
+    const page = await client.notifications({ limit: 25 })
+    assert.deepEqual(await client.markNotificationRead(page.items[0].id), read)
+    assert.deepEqual(calls, [
+      ['/api/v1/notifications?limit=25', 'GET', undefined],
+      ['/api/v1/notifications/notification-1/read', 'PATCH', undefined],
+    ])
+    assert.deepEqual(notificationRoute(page.items[0], [{ id: 'tr' }]), {
+      page: 'detail', id: 'tr', tab: 'checklist',
+    })
+    assert.deepEqual(notificationRoute(read, [{ id: 'other' }]), { page: 'notices' })
+    assert.deepEqual(notificationRoute({ ...read, trackedNoticeId: null }, [{ id: 'tr' }]), { page: 'notices' })
   }
-  assert.deepEqual(emailActions({ ...pending, allowedActions: [] }), [])
-  assert.deepEqual(emailActions({ ...pending, cancelUntil: null }), [])
-  await assert.rejects(reviewEmail(client, item, { action: 'CANCEL', preview }), { status: 409 })
-  assert.equal(calls.length, 1)
-})
-
-test('승인 요청 중 본인 이메일이 바뀌면 서버의 발송 생략 결과를 유지한다', async (t) => {
-  const skipped = {
-    ...preview, revision: 1, status: 'SKIPPED', reasonCode: 'RECIPIENT_CHANGED', allowedActions: [],
-  }
-  const calls = mock(t, skipped)
-  const result = await reviewEmail(client, item, { action: 'APPROVE', preview })
-  assert.deepEqual(result.email, skipped)
-  assert.deepEqual(emailActions(result.email), [])
-  assert.deepEqual(calls, [[path, 'PATCH', { action: 'APPROVE', revision: 0 }]])
-})
-
-test('경합·전송 오류는 자동 재전송 없이 한 번만 조회한다', async (t) => {
-  const sent = { ...preview, status: 'SENT', revision: 3, allowedActions: [] }
-  const calls = mock(t, 409, sent, new TypeError('lost response'), pending)
-  const result = await reviewEmail(client, item, { action: 'CANCEL', preview: pending })
-  assert.match(result.message, /상태가 바뀌어/)
-  assert.equal(result.email.status, 'SENT')
-  const lost = await reviewEmail(client, item, { action: 'APPROVE', preview })
-  assert.match(lost.message, /다시 불러왔어요/)
-  assert.equal(lost.email.status, 'PENDING')
-  assert.deepEqual(calls.map((call) => call[1]), ['PATCH', 'GET', 'PATCH', 'GET'])
-})
-
-test('본인 초안이 없거나 대상 검토·응답이 다르면 미리보기와 결정을 차단한다', async (t) => {
-  const calls = mock(t, 404, { ...preview, reviewId: 'other' }, { ...preview, revision: null })
-  await assert.rejects(reviewEmail(client, item), { status: 404 })
-  await assert.rejects(reviewEmail(client, item), { status: 502 })
-  await assert.rejects(reviewEmail(client, item), { status: 502 })
-  await assert.rejects(reviewEmail(client, { ...item, type: 'DEADLINE_APPROACHING' }), { status: 404 })
-  await assert.rejects(reviewEmail(client, { ...item, emailStatus: null }), { status: 404 })
-  assert.deepEqual(calls.map((call) => call[1]), ['GET', 'GET', 'GET'])
 })
 
 const submission = {

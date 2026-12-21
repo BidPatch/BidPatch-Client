@@ -209,33 +209,7 @@ export type NotificationType =
   | 'COLLECTION_FAILED'
   | 'DEADLINE_APPROACHING'
 export type NotificationTargetTab = 'CHECKLIST' | 'CHANGES' | 'DOCUMENTS' | 'SUBMISSION'
-export type EmailStatus =
-  | 'WAITING_APPROVAL'
-  | 'REJECTED'
-  | 'CANCELLED'
-  | 'PENDING'
-  | 'SENDING'
-  | 'SENT'
-  | 'FAILED'
-  | 'SKIPPED'
-export type EmailAction = 'APPROVE' | 'REJECT' | 'CANCEL'
-export interface NotificationEmail {
-  status: EmailStatus
-  maskedRecipient: string
-  subject: string
-  textBody: string
-  noticeVersionId: string
-  officialRevision: string | null
-  reviewId: string
-  updatedAt: string
-  cancelUntil: string | null
-  allowedActions: EmailAction[]
-  revision: number
-  simulated: boolean
-  reasonCode: string | null
-}
 export interface NotificationDto {
-  emailStatus?: EmailStatus | null
   id: string
   type: NotificationType
   title: string

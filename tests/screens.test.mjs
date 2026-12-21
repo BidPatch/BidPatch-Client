@@ -328,47 +328,25 @@ test('공고 등록 헤더는 항상 표시되며 직접 등록 경로에선 내
   }
 })
 
-test('보완 메일의 본문은 평문이며 서버가 허용한 결정만 화면에 나온다', async () => {
-  const { EmailPreview } = await server.ssrLoadModule('/src/notifications/EmailReview.tsx')
-  const { preview, pending } = await import('./emailFixture.mjs')
-  const show = (email, busy = false) => render(EmailPreview, { email, busy, trackedNoticeId: 'tr' })
-  const before = show(preview)
-  assert.match(before, /공식 차수 001/)
-  assert.match(before, /본인 · u\*\*\*@example\.com/)
-  assert.match(before, /발주기관이나 다른 사람에게는 보내지 않아요/)
-  assert.doesNotMatch(before, /<input|<textarea|<select|mailto:/)
-  assert.match(before, /aria-label="메일 본문 미리보기"/)
-  assert.match(before, /모의 발송/)
-  assert.match(before, /관련 검토 보기/)
-  assert.match(before, /&lt;자료 확인&gt;/)
-  assert.match(before, /발송 승인/)
-  assert.match(before, /발송 거절/)
-  assert.doesNotMatch(before, /발송 취소/)
-  assert.equal(show(preview, true).match(/disabled=""/g).length, 3)
-  const after = show(pending)
-  assert.match(after, /발송 취소/)
-  assert.doesNotMatch(after, /발송 승인|발송 거절/)
-  const sent = show({ ...pending, status: 'SENT', simulated: false, allowedActions: [] })
-  assert.match(sent, /메일을 발송했어요/)
-  const skipped = show({ ...pending, status: 'SKIPPED', reasonCode: 'RECIPIENT_CHANGED', allowedActions: [] })
-  assert.match(skipped, /받는 주소가 바뀌었어요/)
-  assert.doesNotMatch(sent, /모의 발송|발송 취소|발송 승인|발송 거절/)
-})
-
-test('보완 안내 메일의 실제 발송과 모의 발송을 구분하고 거절 후 결정 버튼을 없앤다', async () => {
-  const { EmailPreview } = await server.ssrLoadModule('/src/notifications/EmailReview.tsx')
-  const { preview } = await import('./emailFixture.mjs')
-  const show = (email) => render(EmailPreview, { email, busy: false, trackedNoticeId: null })
-  const live = show({ ...preview, simulated: false })
-  assert.match(live, /본인에게만/)
-  assert.match(live, /aria-describedby="email-recipient email-guidance"/)
-  assert.doesNotMatch(live, /모의 발송|email-simulation/)
-  const rejected = show({ ...preview, status: 'REJECTED', revision: 1, allowedActions: [] })
-  assert.match(rejected, /발송을 거절했어요/)
-  assert.doesNotMatch(rejected, /<button/)
-  const sent = show({ ...preview, status: 'SENT', revision: 3, allowedActions: [] })
-  assert.match(sent, /모의 발송을 마쳤어요/)
-  assert.doesNotMatch(sent, /메일을 발송했어요/)
+test('보완 알림은 이전 메일 상태에 관계없이 같은 목록과 읽음 도구를 표시한다', async () => {
+  const list = await load('notifications/NotificationList')
+  const { reminderEmail } = await import('./emailFixture.mjs')
+  const show = (item) => render(list, {
+    notifications: {
+      items: [item], unreadCount: 1, unreadOnly: false, toggleUnreadOnly() {}, nextCursor: 'older',
+    },
+  })
+  const current = show(reminderEmail)
+  assert.match(current, /보완 필요/)
+  assert.ok(current.includes(reminderEmail.title))
+  assert.ok(current.includes(reminderEmail.body))
+  assert.match(current, /안 읽은 알림만/)
+  assert.match(current, /모두 읽음/)
+  assert.match(current, /이전 알림 더 보기/)
+  assert.doesNotMatch(current, /메일 검토|본문 미리보기|발송 승인|발송 거절|발송 취소|30초/)
+  for (const emailStatus of ['WAITING_APPROVAL', 'PENDING', 'SENT', null]) {
+    assert.equal(show({ ...reminderEmail, emailStatus }), current)
+  }
 })
 
 test('동일 차수 제출 표시 A와 B의 이력을 구분하고 과거 기록은 읽기만 허용한다', async () => {
