@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { test, expect } from '@playwright/test'
-import { pending, preview, reminderEmail } from '../tests/emailFixture.mjs'
+import { reminderEmail } from '../tests/emailFixture.mjs'
 const btn = (page, name) => page.getByRole('button', { name, exact: true })
 const tab = (page, name) => page.getByRole('tab', { name })
 const panel = (page) => page.locator('#notice-registration')
@@ -203,8 +203,13 @@ async function mock(page) {
     if (p === '/notifications') {
       const unreadOnly = url.searchParams.get('unreadOnly') === 'true'
       const unreadCount = state.notifications.filter((n) => !n.read).length
-      const items = unreadOnly ? state.notifications.filter((n) => !n.read) : state.notifications
-      return json({ items, unreadCount, nextCursor: null })
+      const rows = unreadOnly ? state.notifications.filter((n) => !n.read) : state.notifications
+      const offset = Number(url.searchParams.get('cursor'))
+      const limit = Number(url.searchParams.get('limit'))
+      expect(limit).toBe(25)
+      const items = rows.slice(offset, offset + limit)
+      const nextCursor = offset + limit < rows.length ? String(offset + limit) : null
+      return json({ items, unreadCount, nextCursor })
     }
     if (p === '/tracked-notice-imports') {
       expect(req.method()).toBe('POST')
@@ -343,8 +348,8 @@ async function mock(page) {
                   {
                     checklistItemId: 'cli',
                     status: !past && state.compare ? 'NEEDS_UPDATE' : 'SATISFIED',
-                    reason: '검토한 서류에 근거가 있습니다.',
-                    nextAction: '확인 완료',
+                    reason: !past && state.compare ? '실적 1건을 더 확인해야 합니다.' : '검토한 서류에 근거가 있습니다.',
+                    nextAction: !past && state.compare ? '실적증명서 1건 추가' : '확인 완료',
                     noticeEvidence: [evidence],
                     documentEvidence: [
                       { documentId: 'doc', location: '1쪽', excerpt: '검증용 실적 두 건' },
@@ -994,6 +999,7 @@ test('내 계정에서 이메일 알림을 끄고 켜며, 마감 임박 알림�
   const account = page.getByRole('dialog', { name: '내 계정' })
   const toggle = account.getByRole('checkbox', { name: '이메일 알림 받기' })
   await expect(toggle).toBeChecked()
+  await expect(toggle).toHaveAccessibleDescription('정정 반영, 서류 보완 필요, 마감 임박 안내를 인증한 이메일로 받아요.')
   await toggle.click()
   await expect(toggle).not.toBeChecked()
   state.failPreference = true
@@ -1015,98 +1021,139 @@ test('내 계정에서 이메일 알림을 끄고 켜며, 마감 임박 알림�
 
 // These mocked scenarios verify what the web client reads and writes. Alert
 // delivery counts for S07 and S08 must be measured independently in Spring.
-async function openEmail(page, responses) {
+async function reviewFixture(page) {
   const state = await mock(page)
-  state.notifications = [{ ...reminderEmail }]
+  state.docs = [{ id: 'doc', fileName: 'proof.pdf', sizeBytes: 123, uploadedAt: at, isCurrent: true }]
+  state.compare = true
+  state.reviewStarted = true
+  state.poll = 1
+  state.account = { ...user, emailVerifiedAt: at, emailNotificationsEnabled: true }
   const calls = []
-  await page.route('**/api/v1/notifications/notification-1/email', async (route) => {
-    const req = route.request()
-    expect(req.headers().authorization).toBe('Bearer fixture-only')
-    calls.push(req.method() === 'GET' ? 'GET' : req.postDataJSON())
-    const next = await responses.shift()
-    if (typeof next === 'number') return route.fulfill({ status: next, json: {} })
-    state.notifications[0].emailStatus = next.status
-    return route.fulfill({ json: next })
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname
+    if (!path.startsWith('/api/v1/') || path.startsWith('/api/v1/auth/')) return
+    if (req.method() !== 'GET' || path.endsWith('/email')) calls.push(req.method() + ' ' + path)
   })
+  return { state, calls }
+}
+
+async function expectNoMailControls(page) {
+  await expect(page.getByRole('dialog', { name: /메일/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /메일 검토|발송 승인|발송 거절|발송 취소/ })).toHaveCount(0)
+  await expect(page.getByText(/승인 대기|메일 본문 미리보기|30초|취소할 수 있어요/)).toHaveCount(0)
+}
+
+for (const [label, fields, fromHistory] of [
+  ['현재 응답', {}, true],
+  ['구버전 대기 응답', { emailStatus: 'WAITING_APPROVAL' }],
+  ['구버전 예약 응답', { emailStatus: 'PENDING' }],
+]) {
+  test(`CP11 ${label}에서 보완 알림은 읽음만 기록하고 요건별 검토 결과를 연다`, async ({ page }) => {
+    await page.clock.install()
+    const { state, calls } = await reviewFixture(page)
+    state.notifications = [{ ...reminderEmail, ...fields }]
+    await page.goto(fromHistory ? './#/detail?id=tr&tab=checklist&versionId=nv1' : './#/notices')
+    await signIn(page)
+    if (fromHistory) await expect(page.getByLabel('공고 버전')).toHaveValue('nv1')
+    else await expect(noticeList(page).getByText(version.title)).toBeVisible()
+    const bell = btn(page, '알림')
+    await expect(bell).toContainText('1')
+    await bell.click()
+    const inbox = page.getByRole('dialog', { name: '알림' })
+    const reminder = inbox.getByRole('button', { name: /정정 후 서류 보완이 필요합니다/ })
+    await expect(reminder).toContainText(reminderEmail.body)
+    await expectNoMailControls(page)
+    await page.clock.fastForward(31_000)
+    await expectNoMailControls(page)
+    expect(calls).toEqual([])
+    expect(state.notifications[0].read).toBe(false)
+    await reminder.click()
+    await expect(inbox).toHaveCount(0)
+    await expect(page).toHaveURL(/#\/detail\?id=tr&tab=checklist$/)
+    await expect(tab(page, '체크리스트')).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('heading', { name: /요건별 검토 결과/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /실적 요건.*보완 필요/ })).toBeVisible()
+    await expect.poll(() => state.notifications[0].read).toBe(true)
+    await expect(bell).not.toContainText('1')
+    await bell.click()
+    await expect(reminder).toBeVisible()
+    await expectNoMailControls(page)
+    await inbox.getByLabel('안 읽은 알림만').check()
+    await expect(inbox).toContainText('안 읽은 알림이 없습니다.')
+    expect(calls).toEqual(['PATCH /api/v1/notifications/notification-1/read'])
+  })
+}
+
+test('CP11 메일 링크로 검토 결과를 열고 새로고침해도 분석·발송·읽음을 요청하지 않는다', async ({ page }) => {
+  const { state, calls } = await reviewFixture(page)
+  state.notifications = [{ ...reminderEmail }]
+  await page.goto('./#/detail?id=tr&tab=checklist')
+  await signIn(page)
+  const result = page.getByRole('button', { name: /실적 요건.*보완 필요/ })
+  await expect(result).toBeVisible()
+  await page.reload()
+  await expect(result).toBeVisible()
+  await expectNoMailControls(page)
+  expect(state.reviewStarts).toBe(0)
+  expect(state.notifications[0].read).toBe(false)
+  expect(calls).toEqual([])
+})
+
+test('CP11 이메일을 꺼도 인앱 알림은 남고 추적 해제된 공고는 내 공고로 안내한다', async ({ page }) => {
+  const { state, calls } = await reviewFixture(page)
+  state.removed = true
+  state.notifications = [{ ...reminderEmail }]
+  await page.goto('./#/home')
+  await signIn(page)
+  await btn(page, '내 계정').click()
+  const account = page.getByRole('dialog', { name: '내 계정' })
+  const toggle = account.getByRole('checkbox', { name: '이메일 알림 받기' })
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await btn(account, '닫기').click()
+  await btn(page, '알림').click()
+  await page.getByRole('button', { name: /정정 후 서류 보완이 필요합니다/ }).click()
+  await expect(page).toHaveURL(/#\/notices$/)
+  await expect(noticeList(page)).toBeVisible()
+  await expect.poll(() => state.notifications[0].read).toBe(true)
+  expect(state.preferenceCalls).toEqual([false])
+  expect(calls).toEqual([
+    'PATCH /api/v1/users/me/notification-preferences',
+    'PATCH /api/v1/notifications/notification-1/read',
+  ])
+})
+
+test('CP11 안 읽은 알림을 끝까지 조회하고 계정 전환 시 목록과 필터를 초기화한다', async ({ page }) => {
+  const state = await mock(page)
+  state.notifications = Array.from({ length: 27 }, (_, i) => ({
+    ...reminderEmail, id: String(i), title: '이전 계정 알림 ' + i, read: i === 0,
+  }))
   await page.goto('./#/notices')
   await signIn(page)
   await btn(page, '알림').click()
-  const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: /메일 검토/ }).click()
-  await expect(dialog).toHaveAccessibleName('본인에게 보내는 보완 안내 메일')
-  return { dialog, calls, state }
-}
-
-test('CP9 미리보기와 닫기·읽음 처리·근거 이동은 발송에 동의하지 않는다', async ({ page }) => {
-  const { dialog, calls, state } = await openEmail(page, [preview, preview])
-  await expect(dialog).toContainText('본인 · u***@example.com')
-  await expect(dialog).toContainText('발주기관이나 다른 사람에게는 보내지 않아요.')
-  await expect(btn(dialog, '발송 승인')).toHaveAccessibleDescription(/본인.*모의 발송.*실제 메일은 전송되지 않아요/)
-  await expect(dialog.getByRole('textbox')).toHaveCount(0)
-  await expect(dialog).toContainText('<자료 확인>')
-  await expect(dialog).toContainText('모의 발송')
-  await btn(dialog, '닫기').click()
-  expect(state.notifications[0].read).toBe(false)
+  const inbox = page.getByRole('dialog', { name: '알림' })
+  const filter = inbox.getByLabel('안 읽은 알림만')
+  await expect(inbox).toContainText('이전 계정 알림 0')
+  await filter.check()
+  await expect(inbox).not.toContainText('이전 계정 알림 0')
+  await expect(inbox).toContainText('이전 계정 알림 25')
+  await expect(inbox).not.toContainText('이전 계정 알림 26')
+  await btn(inbox, '이전 알림 더 보기').click()
+  await expect(inbox).toContainText('이전 계정 알림 26')
+  await expect(inbox.getByRole('button', { name: /이전 계정 알림/ })).toHaveCount(26)
+  await expect(btn(inbox, '이전 알림 더 보기')).toHaveCount(0)
+  await btn(inbox, '닫기').click()
+  await btn(page, '내 계정').click()
+  await btn(page, '로그아웃').click()
+  await expect(btn(page, '로그인')).toBeVisible()
+  state.account = { ...user, id: 'another-user' }
+  state.notifications = []
+  await signIn(page)
   await btn(page, '알림').click()
-  await btn(dialog, '모두 읽음').click()
-  await expect(btn(dialog, '모두 읽음')).toBeDisabled()
-  await dialog.getByRole('button', { name: /메일 검토/ }).click()
-  await btn(dialog, '관련 검토 보기').click()
-  await expect(page).toHaveURL(/versionId=nv2&reviewId=rev/)
-  expect(calls).toEqual(['GET', 'GET'])
-})
-
-test('CP9 승인 처리 중 중복 결정을 차단하고 유예 중 취소한 결과를 목록에 반영한다', async ({ page }) => {
-  const { promise, resolve } = Promise.withResolvers()
-  const { dialog, calls } = await openEmail(page, [preview, promise,
-    { ...preview, status: 'CANCELLED', revision: 2, allowedActions: [] }])
-  const approve = btn(dialog, '발송 승인')
-  await approve.click()
-  await expect(approve).toBeDisabled()
-  await expect(btn(dialog, '발송 거절')).toBeDisabled()
-  resolve({ ...pending, cancelUntil: new Date(Date.now() + 30000).toISOString() })
-  await btn(dialog, '발송 취소').click()
-  await expect(dialog).toContainText('발송을 취소했어요')
-  await expect(btn(dialog, '발송 취소')).toHaveCount(0)
-  await btn(dialog, '알림 목록').click()
-  await expect(dialog.getByRole('button', { name: /메일 검토/ })).toContainText('발송 취소됨')
-  expect(calls).toEqual(['GET', { action: 'APPROVE', revision: 0 }, { action: 'CANCEL', revision: 1 }])
-})
-
-test('CP9 거절은 해당 메일만 종료하며 알림을 지우지 않는다', async ({ page }) => {
-  const { dialog, calls } = await openEmail(page,
-    [preview, { ...preview, status: 'REJECTED', revision: 1, allowedActions: [] }])
-  await btn(dialog, '발송 거절').click()
-  await expect(dialog).toContainText('발송을 거절했어요')
-  await expect(btn(dialog, '발송 승인')).toHaveCount(0)
-  await btn(dialog, '알림 목록').click()
-  await expect(dialog).toContainText(reminderEmail.title)
-  await expect(dialog.getByRole('button', { name: /메일 검토/ })).toContainText('발송 거절')
-  expect(calls).toEqual(['GET', { action: 'REJECT', revision: 0 }])
-})
-
-test('CP9 취소 기한을 넘겨 도착한 승인 응답은 결정을 반복하지 않고 서버 상태를 다시 읽는다', async ({ page }) => {
-  const late = { ...pending, cancelUntil: new Date(Date.now() - 1000).toISOString() }
-  const { dialog, calls } = await openEmail(page, [preview, late, { ...late, allowedActions: [] }])
-  await btn(dialog, '발송 승인').click()
-  await expect(dialog).toContainText('지금은 취소할 수 없어요')
-  await expect(btn(dialog, '발송 취소')).toHaveCount(0)
-  expect(calls).toEqual(['GET', { action: 'APPROVE', revision: 0 }, 'GET'])
-})
-
-test('CP9 다른 탭에서 먼저 처리한 초안은 최신 상태로 복구하고 사라진 본문을 숨긴다', async ({ page }) => {
-  const { dialog, calls } = await openEmail(page,
-    [preview, 409, { ...preview, status: 'SENDING', revision: 2, allowedActions: [] }, 404])
-  await btn(dialog, '발송 승인').click()
-  await expect(dialog.getByRole('alert')).toContainText('상태가 바뀌어')
-  await expect(dialog).toContainText('발송을 시작해 취소할 수 없어요')
-  await expect(btn(dialog, '발송 취소')).toHaveCount(0)
-  await btn(dialog, '상태 새로고침').click()
-  await expect(dialog.getByRole('alert')).toContainText('확인할 수 있는 메일이 없어요')
-  await expect(dialog).not.toContainText(preview.maskedRecipient)
-  await btn(dialog, '알림 목록').click()
-  await expect(dialog.getByRole('button', { name: /메일 검토/ })).toHaveCount(0)
-  expect(calls).toEqual(['GET', { action: 'APPROVE', revision: 0 }, 'GET', 'GET'])
+  await expect(inbox).toContainText('아직 도착한 알림이 없습니다.')
+  await expect(inbox).not.toContainText('이전 계정 알림')
+  await expect(filter).not.toBeChecked()
 })
 
 for (const marked of [false, true]) {
@@ -1118,7 +1165,7 @@ for (const marked of [false, true]) {
     state.poll = 1
     if (!marked) state.notifications = [{
       ...reminderEmail, type: 'DEADLINE_APPROACHING', targetTab: 'SUBMISSION',
-      title: '마감까지 20시간 남았어요', body: '제안서 미제출 1건', emailStatus: null,
+      title: '마감까지 20시간 남았어요', body: '제안서 미제출 1건',
     }]
     await page.goto('./#/detail?id=tr&tab=submission')
     await signIn(page)

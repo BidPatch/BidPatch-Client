@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   Search,
   Bell,
-  Mail,
   ChevronRight,
   ListChecks,
   Files,
@@ -23,18 +22,11 @@ import {
 import Dashboard from './dashboard/Dashboard'
 import { api, ApiError, live } from './api/client'
 import type { DocumentUpload } from './api/documentUpload'
-import { loadNotice } from './api/notices'
+import { loadNotice, saveSubmission } from './api/notices'
 import { saveFile, useServer } from './api/useServer'
-import {
-  formatNotificationTime,
-  notificationBadge,
-  notificationRoute,
-} from './api/notifications'
-import { saveSubmission } from './api/notices'
 import { useNotifications, type NotificationsController } from './api/useNotifications'
-import type { NotificationDto, Session } from './api/types'
-import { emailStatusLabel } from './api/notificationEmail'
-import EmailReview from './notifications/EmailReview'
+import type { Session } from './api/types'
+import NotificationList from './notifications/NotificationList'
 import { createDemo, completeDemo, demoSelection } from './demo'
 import AccountMenu, { LoginGate } from './auth/AccountMenu'
 import Lists from './lists/Lists'
@@ -77,8 +69,6 @@ function Dialog({
 } & Pick<ViewProps, 'go' | 'notices'>) {
   const ref = useRef<HTMLDialogElement>(null)
   const [query, setQuery] = useState('')
-  const [emailItem, setEmailItem] = useState<NotificationDto>()
-  const emailTrigger = useRef<HTMLButtonElement | null>(null)
   useEffect(() => {
     const dialog = ref.current!
     dialog.showModal()
@@ -100,7 +90,7 @@ function Dialog({
     >
       <div className="bp-dialog-content">
         <div className="bp-dialog-title">
-          <h2 id="dialog-heading">{emailItem ? '본인에게 보내는 보완 안내 메일' : overlays[kind]}</h2>
+          <h2 id="dialog-heading">{overlays[kind]}</h2>
           <button className="bp-square" aria-label="닫기" onClick={close}>
             <X size={20} />
           </button>
@@ -132,110 +122,8 @@ function Dialog({
             {!matches.length && <p>일치하는 공고가 없습니다.</p>}
           </>
         )}
-        {emailItem && notifications && (
-          <EmailReview
-            item={emailItem}
-            request={notifications.email}
-            go={go}
-            back={() => {
-              setEmailItem(undefined)
-              requestAnimationFrame(() => {
-                if (emailTrigger.current?.isConnected) emailTrigger.current.focus()
-                else ref.current?.querySelector('input')?.focus()
-              })
-            }}
-          />
-        )}
         {kind === 'notifications' && live && notifications && (
-          <div hidden={Boolean(emailItem)}>
-            <div className="bp-notif-bar">
-              <label className="bp-notif-filter">
-                <input
-                  type="checkbox"
-                  checked={notifications.unreadOnly}
-                  onChange={notifications.toggleUnreadOnly}
-                />
-                <span>안 읽은 알림만</span>
-              </label>
-              <button
-                type="button"
-                className="bp-notif-all"
-                disabled={notifications.unreadCount === 0 || notifications.markingAll}
-                onClick={() => void notifications.markAllRead()}
-              >
-                {notifications.markingAll ? '처리 중…' : '모두 읽음'}
-              </button>
-            </div>
-            {notifications.error && (
-              <p className="bp-notif-error" role="alert">
-                {notifications.error}
-              </p>
-            )}
-            {notifications.loading ? (
-              <p>알림을 불러오고 있습니다.</p>
-            ) : !notifications.items.length ? (
-              <p>
-                {notifications.unreadOnly ? '안 읽은 알림이 없습니다.' : '아직 도착한 알림이 없습니다.'}
-              </p>
-            ) : (
-              <div className="bp-notif-list">
-                {notifications.items.map((item) => {
-                  const badge = notificationBadge(item.type)
-                  return (
-                    <div key={item.id} className={`bp-notif-row${item.read ? '' : ' bp-notif-unread'}`}>
-                      <button
-                        type="button"
-                        className="bp-result bp-notif-item"
-                        onClick={() => {
-                          void notifications.markRead(item.id)
-                          go(notificationRoute(item, notices))
-                        }}
-                      >
-                        <span className="bp-notif-content">
-                          <span className="bp-notif-head">
-                            <span className={`bp-notif-tag bp-notif-tag--${badge.tone}`}>
-                              {badge.label}
-                            </span>
-                            <span className="bp-notif-title">{item.title}</span>
-                          </span>
-                          <small>{item.body}</small>
-                          <small className="bp-notif-time">
-                            {formatNotificationTime(item.createdAt)}
-                          </small>
-                        </span>
-                        <ChevronRight size={18} />
-                      </button>
-                      {item.type === 'AUTO_REVIEW_ACTION_REQUIRED' && item.emailStatus &&
-                        Object.hasOwn(emailStatusLabel, item.emailStatus) && (
-                        <button
-                          type="button"
-                          className="bp-notif-email"
-                          aria-label={`본인에게 보내는 보완 안내 메일 검토 · ${emailStatusLabel[item.emailStatus]} · ${item.body}`}
-                          onClick={(event) => {
-                            emailTrigger.current = event.currentTarget
-                            setEmailItem(item)
-                          }}
-                        >
-                          <span><Mail size={15} /> 메일 검토</span>
-                          <small>{emailStatusLabel[item.emailStatus]}</small>
-                        </button>
-                      )}
-                    </div>
-                  )
-                })}
-                {notifications.nextCursor && (
-                  <button
-                    type="button"
-                    className="bp-notif-more"
-                    disabled={notifications.loadingMore}
-                    onClick={() => void notifications.loadMore()}
-                  >
-                    {notifications.loadingMore ? '불러오는 중…' : '이전 알림 더 보기'}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          <NotificationList notifications={notifications} notices={notices} go={go} />
         )}
         {kind === 'notifications' && !live && (
           <>
@@ -420,7 +308,9 @@ function Workspace({
   const go: Go = (target) => {
     show(undefined)
     setMenu(false)
-    const sameDetail = target.page === 'detail' && target.id === route.id && !('versionId' in target)
+    // An inbox link should not inherit a historical review from the current tab.
+    const sameDetail = target.page === 'detail' && target.id === route.id &&
+      !('versionId' in target) && !(live && overlay === 'notifications')
     const href = hrefFor(
       sameDetail ? { ...target, versionId: route.versionId, reviewId: route.reviewId } : target,
     )

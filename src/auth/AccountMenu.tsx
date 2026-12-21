@@ -502,7 +502,7 @@ export default function AccountMenu({
                   </label>
                   <small id="email-notifications-guide">
                     {user.emailVerifiedAt
-                      ? '정정 반영과 마감 안내를 메일로도 받아요. 정정 후 보완 안내 메일은 알림에서 건별로 승인하면 본인에게만 발송돼요.'
+                      ? '정정 반영, 서류 보완 필요, 마감 임박 안내를 인증한 이메일로 받아요.'
                       : '이메일 인증을 마친 계정만 메일 알림을 받을 수 있어요.'}
                   </small>
                   {preferenceError && (
